@@ -35,6 +35,15 @@ function detectPackageManager(document: vscode.TextDocument): PackageManager {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+/** Resolve npm's repeated key[]=value form only for configs that accept arrays. */
+function lookupDocumentConfig(key: string, pm: PackageManager): NpmrcConfigEntry | undefined {
+  if (pm === 'npm' && key.endsWith('[]')) {
+    const entry = lookupConfig(key.slice(0, -2), 'npm');
+    return entry?.array ? entry : undefined;
+  }
+  return lookupConfig(key, pm) ?? lookupConfig(key);
+}
+
 /** Badge labels for the package manager pill in hover */
 const PM_BADGE: Record<PackageManager, string> = {
   npm: '$(package) npm',
@@ -85,11 +94,14 @@ function buildMarkdown(entry: NpmrcConfigEntry, activePm: PackageManager): vscod
 
   // Description
   md.appendMarkdown(entry.description);
+  if (entry.array) {
+    md.appendMarkdown(`\n\nRepeat \`${entry.key}[]=value\` on separate lines for multiple values.`);
+  }
 
   // Docs link
   const docsUrl = activePm === 'pnpm'
     ? `https://pnpm.io/npmrc#${entry.key}`
-    : `https://docs.npmjs.com/cli/v11/using-npm/config#${entry.key.replace(/\./g, '-')}`;
+    : `https://docs.npmjs.com/cli/v${entry.npmDocsMajor ?? 11}/using-npm/config#${entry.key.replace(/\./g, '-')}`;
 
   md.appendMarkdown(`\n\n---\n[📖 Official docs](${docsUrl})`);
 
@@ -117,7 +129,7 @@ export class NpmrcHoverProvider implements vscode.HoverProvider {
 
     const rawKey = line.substring(0, eqIndex).trim();
     const pm = detectPackageManager(document);
-    const entry = lookupConfig(rawKey, pm) ?? lookupConfig(rawKey);
+    const entry = lookupDocumentConfig(rawKey, pm);
     if (!entry) { return null; }
 
     const keyStart = line.search(/\S/);
@@ -146,7 +158,7 @@ export class NpmrcCompletionProvider implements vscode.CompletionItemProvider {
     // ── Value completion ──────────────────────────────────────────────────────
     if (eqIndex !== -1 && position.character > eqIndex) {
       const rawKey = line.substring(0, eqIndex).trim();
-      const entry = lookupConfig(rawKey, pm) ?? lookupConfig(rawKey);
+      const entry = lookupDocumentConfig(rawKey, pm);
       if (!entry?.validValues?.length) { return null; }
 
       return entry.validValues.map((val) => {
@@ -251,7 +263,7 @@ export class NpmrcDiagnosticsProvider {
       }
 
       // Look up: prefer pm-specific, fall back to the other pm
-      const entry = lookupConfig(rawKey, pm) ?? lookupConfig(rawKey);
+      const entry = lookupDocumentConfig(rawKey, pm);
 
       if (!entry) {
         const keyStart = text.search(/\S/);

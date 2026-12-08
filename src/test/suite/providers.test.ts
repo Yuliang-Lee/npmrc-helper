@@ -47,6 +47,63 @@ suite('npm min-release-age', () => {
   });
 });
 
+suite('npm config coverage', () => {
+  test('recognizes npm 11 and npm 12 settings without suggesting CLI-only patch flags', async () => {
+    const provider = new NpmrcCompletionProvider();
+    const doc = await createNpmrcDocument('\n');
+    const items = await provider.provideCompletionItems(doc, new vscode.Position(0, 0));
+    assert.ok(Array.isArray(items));
+    const byKey = new Map(items.map((item) => [item.label, item]));
+    for (const key of ['allow-git', 'strict-allow-scripts', 'strict-npmrc', 'patches-dir']) {
+      assert.ok(byKey.has(key), 'Missing completion for ' + key);
+    }
+    for (const key of ['allow-unused-patches', 'ignore-patch-failures']) {
+      assert.ok(!byKey.has(key), 'Should not suggest CLI-only option ' + key);
+    }
+    assert.match(byKey.get('allow-git')?.detail ?? '', /all \(npm 11\); none \(npm 12\)/);
+    const docs = byKey.get('strict-npmrc')?.documentation;
+    assert.ok(docs instanceof vscode.MarkdownString);
+    assert.match(docs.value, /\/cli\/v12\/using-npm\/config#strict-npmrc/);
+  });
+
+  test('documents repeated npm entries and offers their enum values', async () => {
+    const doc = await createNpmrcDocument('omit[]=optional\n');
+    const hover = await new NpmrcHoverProvider().provideHover(doc, new vscode.Position(0, 5));
+    const contents = hover?.contents[0];
+    assert.ok(contents instanceof vscode.MarkdownString);
+    assert.match(contents.value, /omit\[\]=value/);
+
+    const items = await new NpmrcCompletionProvider().provideCompletionItems(
+      doc, new vscode.Position(0, 'omit[]='.length)
+    );
+    assert.ok(Array.isArray(items));
+    assert.ok(items.some((item) => item.label === 'optional'));
+  });
+
+  test('accepts repeated npm lists but still warns on unknown or scalar array keys', async () => {
+    const doc = await createNpmrcDocument([
+      'min-release-age-exclude[]=@myorg/*',
+      'min-release-age-exclude[]=my-internal-pkg',
+      'omit[]=optional',
+      'include[]=dev',
+      'allow-git=root',
+      'strict-npmrc=true',
+      'totally-unknown[]=value',
+      'save[]=true',
+    ].join('\n'));
+    const provider = new NpmrcDiagnosticsProvider();
+    try {
+      provider.updateDiagnostics(doc);
+      const messages = provider.getDiagnostics(doc).map(({ message }) => message);
+      assert.strictEqual(messages.length, 2);
+      assert.match(messages[0], /totally-unknown\[\]/);
+      assert.match(messages[1], /save\[\]/);
+    } finally {
+      provider.dispose();
+    }
+  });
+});
+
 // ─── Hover Provider ───────────────────────────────────────────────────────────
 
 suite('NpmrcHoverProvider', () => {
