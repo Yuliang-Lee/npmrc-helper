@@ -3,29 +3,37 @@ import { YarnConfigEntry, yarnConfigMap, yarnConfigs } from './yarnData';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+const npmRegistryOptions = ['npmAlwaysAuth', 'npmAuthIdent', 'npmAuthToken'];
 const npmScopeOptions = [
-  'npmRegistryServer', 'npmPublishRegistry', 'npmAuditRegistry',
-  'npmAlwaysAuth', 'npmAuthIdent', 'npmAuthToken', 'npmMinimalAgeGate',
+  ...npmRegistryOptions,
+  'npmRegistryServer', 'npmPublishRegistry', 'npmAuditRegistry', 'npmMinimalAgeGate',
 ];
 
-function isNpmScopeBody(document: vscode.TextDocument, line: number, indent: number): boolean {
-  if (!indent) { return false; }
-  let sawScope = false;
+/** Recognize the child keys of a scope or registry block, not arbitrary YAML maps. */
+function npmNestedOptions(document: vscode.TextDocument, line: number, indent: number): readonly string[] | undefined {
+  if (!indent) { return undefined; }
+  let sawEntry = false;
   for (let i = line - 1; i >= 0; i--) {
     const text = document.lineAt(i).text;
     if (/^\s*(?:#.*)?$/.test(text)) { continue; }
     const previousIndent = text.search(/\S/);
     if (previousIndent >= indent) { continue; }
-    if (sawScope) { return previousIndent === 0 && /^npmScopes:\s*(?:#.*)?$/.test(text); }
-    if (!previousIndent || !/^ +(["']?)[@\w.-]+\1:\s*(?:#.*)?$/.test(text)) { return false; }
-    sawScope = true;
+    if (sawEntry) {
+      if (previousIndent !== 0) { return undefined; }
+      const root = /^(["']?)(npmScopes|npmRegistries)\1\s*:\s*(?:#.*)?$/.exec(text);
+      return root?.[2] === 'npmScopes' ? npmScopeOptions
+        : root?.[2] === 'npmRegistries' ? npmRegistryOptions : undefined;
+    }
+    // Registry names can be quoted or unquoted and may contain a URL scheme.
+    if (!previousIndent || !/^ +(?:"[^"]+"|'[^']+'|[^#\s]+)\s*:\s*(?:#.*)?$/.test(text)) { return undefined; }
+    sawEntry = true;
     indent = previousIndent;
   }
-  return false;
+  return undefined;
 }
 
 function entryFor(document: vscode.TextDocument, line: number, key: string, indent: number): YarnConfigEntry | undefined {
-  if (indent === 0 || (npmScopeOptions.includes(key) && isNpmScopeBody(document, line, indent))) {
+  if (indent === 0 || npmNestedOptions(document, line, indent)?.includes(key)) {
     return yarnConfigMap.get(key);
   }
   return undefined;
@@ -121,8 +129,8 @@ export class YarnrcCompletionProvider implements vscode.CompletionItemProvider {
     const colonIndex = line.indexOf(':');
     const textBeforeCursor = line.substring(0, position.character);
     const indent = line.match(/^ */)?.[0].length ?? 0;
-    const inNpmScope = isNpmScopeBody(document, position.line, indent);
-    if (indent && !inNpmScope) { return null; }
+    const nestedOptions = npmNestedOptions(document, position.line, indent);
+    if (indent && !nestedOptions) { return null; }
 
     // Value completion: after `key: ` and we have valid values
     if (colonIndex !== -1 && position.character > colonIndex) {
@@ -139,12 +147,12 @@ export class YarnrcCompletionProvider implements vscode.CompletionItemProvider {
       });
     }
 
-    // Key completion: top-level settings and known fields inside npmScopes.
+    // Key completion: top-level settings and known fields inside npmScopes or npmRegistries.
 
     const typedPrefix = textBeforeCursor.trimStart();
 
     return yarnConfigs
-      .filter((entry) => !entry.legacyStatus && (!inNpmScope || npmScopeOptions.includes(entry.key)) && entry.key.startsWith(typedPrefix))
+      .filter((entry) => !entry.legacyStatus && (!nestedOptions || nestedOptions.includes(entry.key)) && entry.key.startsWith(typedPrefix))
       .map((entry) => {
         const item = new vscode.CompletionItem(entry.key, vscode.CompletionItemKind.Property);
         item.detail = `Type: ${entry.type}  |  Default: ${entry.default}${entry.deprecated ? "  |  Deprecated" : ""}`;

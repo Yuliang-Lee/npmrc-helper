@@ -62,4 +62,37 @@ suite('Yarn 4.19 configuration', () => {
     assert.match(body.value, /1d/);
     assert.strictEqual(await provider.provideHover(doc, new vscode.Position(5, 8)), null);
   });
+  test('completes and documents auth settings under registry URLs', async () => {
+    const doc = await openYarnrc([
+      'npmRegistries: # Registry-specific credentials',
+      '  "//registry.example.test":',
+      '    npmAuth',
+      '    npmAuthToken: placeholder',
+      '  https://another.example.test/npm/:',
+      '    npmAlways',
+      '    npmAlwaysAuth: true',
+      'catalog:',
+      '  npmAuthToken: ^1',
+    ].join('\n'));
+    const completion = new YarnrcCompletionProvider();
+    const first = await completion.provideCompletionItems(doc, new vscode.Position(2, 11));
+    assert.ok(Array.isArray(first));
+    assert.deepStrictEqual(first.map(({ label }) => label).sort(), ['npmAuthIdent', 'npmAuthToken']);
+    const second = await completion.provideCompletionItems(doc, new vscode.Position(5, 13));
+    assert.ok(Array.isArray(second));
+    assert.deepStrictEqual(second.map(({ label }) => label), ['npmAlwaysAuth']);
+    const all = await completion.provideCompletionItems(doc, new vscode.Position(2, 4));
+    assert.ok(Array.isArray(all));
+    assert.deepStrictEqual(all.map(({ label }) => label).sort(), ['npmAlwaysAuth', 'npmAuthIdent', 'npmAuthToken']);
+
+    const hover = new YarnrcHoverProvider();
+    for (const [line, key] of [[3, 'npmAuthToken'], [6, 'npmAlwaysAuth']] as const) {
+      const result = await hover.provideHover(doc, new vscode.Position(line, 7));
+      const body = result?.contents[0];
+      assert.ok(body instanceof vscode.MarkdownString);
+      assert.ok(body.value.includes(key));
+    }
+    assert.strictEqual(await hover.provideHover(doc, new vscode.Position(8, 5)), null);
+  });
+
 });
