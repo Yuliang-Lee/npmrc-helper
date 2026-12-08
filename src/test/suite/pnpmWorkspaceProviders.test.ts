@@ -19,6 +19,59 @@ async function createPnpmWorkspaceDocument(content: string): Promise<vscode.Text
   return vscode.workspace.openTextDocument(uri);
 }
 
+suite('pnpm 12 configuration', () => {
+  test('completes store index formats and documents split configuration', async () => {
+    const settings = await createPnpmWorkspaceDocument('storeIndexFormat: \ninclude:\n');
+    const items = await new PnpmWorkspaceCompletionProvider().provideCompletionItems(
+      settings, new vscode.Position(0, 'storeIndexFormat: '.length)
+    );
+    assert.ok(Array.isArray(items));
+    assert.deepStrictEqual(items.map(({ label }) => label), ['sqlite', 'files']);
+
+    const hover = await new PnpmWorkspaceHoverProvider().provideHover(settings, new vscode.Position(1, 3));
+    const info = hover?.contents[0];
+    assert.ok(info instanceof vscode.MarkdownString);
+    assert.match(info.value, /12\.15\.0/);
+    assert.match(info.value, /https:\/\/pnpm.io\/config-includes/);
+  });
+
+  test('completes known nested keys without flattening or leaking them to other maps', async () => {
+    const doc = await createPnpmWorkspaceDocument('lockfile:\n  for\nnodePackageMap:\n  mode: \nstore\n');
+    const provider = new PnpmWorkspaceCompletionProvider();
+    const keys = await provider.provideCompletionItems(doc, new vscode.Position(1, 5));
+    assert.ok(Array.isArray(keys));
+    assert.deepStrictEqual(keys.map(({ label }) => label), ['format']);
+    const values = await provider.provideCompletionItems(doc, new vscode.Position(3, 8));
+    assert.ok(Array.isArray(values));
+    assert.deepStrictEqual(values.map(({ label }) => label), ['off', 'write-only', 'load']);
+    const root = await provider.provideCompletionItems(doc, new vscode.Position(4, 5));
+    assert.ok(Array.isArray(root) && root.some(({ label }) => label === 'storeIndexFormat'));
+  });
+
+  test('validates pnpm 12 enums without treating arbitrary YAML maps as settings', async () => {
+    const doc = await createPnpmWorkspaceDocument([
+      'virtualStoreType: global',
+      'storeIndexFormat: files # shared store',
+      'include:',
+      '  ./catalog.yaml: [catalog]',
+      'sideEffectsCache: { key: { excludeNodeVersion: true } }',
+      'lockfile:',
+      '  format: invalid',
+      'overrides:',
+      '  format: npm:other-package',
+    ].join('\n'));
+    const provider = new PnpmWorkspaceDiagnosticsProvider();
+    try {
+      provider.updateDiagnostics(doc);
+      const result = provider.getDiagnostics(doc);
+      assert.strictEqual(result.length, 1);
+      assert.match(result[0].message, /Invalid value "invalid" for "format"/);
+    } finally {
+      provider.dispose();
+    }
+  });
+});
+
 // ─── Hover Provider ───────────────────────────────────────────────────────────
 
 suite('PnpmWorkspaceHoverProvider', () => {

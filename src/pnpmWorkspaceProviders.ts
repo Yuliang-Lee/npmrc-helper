@@ -3,6 +3,7 @@ import {
   PnpmWorkspaceConfigEntry,
   pnpmWorkspaceConfigMap,
   pnpmWorkspaceConfigs,
+  pnpmWorkspaceNestedConfigs,
   workspaceOnlyFieldKeys,
   deprecatedPnpmKeys,
 } from './pnpmWorkspaceData';
@@ -29,7 +30,9 @@ function buildPnpmWorkspaceMarkdown(entry: PnpmWorkspaceConfigEntry): vscode.Mar
   md.appendMarkdown(`| **Type** | \`${entry.type}\` |\n`);
   md.appendMarkdown(`| **Default** | \`${entry.default}\` |\n`);
   md.appendMarkdown(`| **Category** | \`${entry.category}\` |\n`);
-  if (entry.since) {
+  if (entry.sinceVersion) {
+    md.appendMarkdown(`| **Since** | pnpm v${entry.sinceVersion}+ |\n`);
+  } else if (entry.since) {
     md.appendMarkdown(`| **Since** | pnpm v${entry.since}+ |\n`);
   }
   if (entry.validValues?.length) {
@@ -41,9 +44,9 @@ function buildPnpmWorkspaceMarkdown(entry: PnpmWorkspaceConfigEntry): vscode.Mar
   md.appendMarkdown(entry.description);
 
   // Pick the appropriate docs URL.
-  const docsUrl = workspaceOnlyFieldKeys.has(entry.key)
+  const docsUrl = entry.docsUrl ?? (workspaceOnlyFieldKeys.has(entry.key)
     ? `https://pnpm.io/pnpm-workspace_yaml#${entry.key.toLowerCase()}`
-    : `https://pnpm.io/settings#${entry.key.toLowerCase()}`;
+    : `https://pnpm.io/settings#${entry.key.toLowerCase()}`);
 
   md.appendMarkdown(`\n\n---\n[📖 Official docs](${docsUrl})`);
 
@@ -60,21 +63,32 @@ function buildUnknownKeyMessage(rawKey: string): string {
   return `Unknown pnpm-workspace.yaml key: "${rawKey}". See https://pnpm.io/pnpm-workspace_yaml or https://pnpm.io/settings`;
 }
 
-/**
- * Determine whether a YAML line starts a top-level key (no indent, key before `:`).
- */
-function parseTopLevelKey(line: string): { key: string; colonIndex: number } | null {
-  // Top-level keys must start at column 0
-  if (/^\s/.test(line)) { return null; }
+const nestedConfigMap = new Map(pnpmWorkspaceNestedConfigs.map((entry) => [entry.key, entry]));
 
-  const colonIndex = line.indexOf(':');
-  if (colonIndex === -1) { return null; }
+function getIndent(line: string): number {
+  return line.match(/^ */)?.[0].length ?? 0;
+}
 
-  const key = line.substring(0, colonIndex).trim();
-  // YAML list indicators or empty keys are not config keys
-  if (!key || key.startsWith('-') || key.startsWith('#')) { return null; }
+/** Resolve known YAML block mappings. Do not assume arbitrary maps and lists use these keys. */
+function parentPath(document: vscode.TextDocument, line: number, indent: number): string | undefined {
+  const parts: string[] = [];
+  for (let i = line - 1; i >= 0 && indent > 0; i--) {
+    const text = document.lineAt(i).text;
+    if (/^\s*(?:#.*)?$/.test(text)) { continue; }
+    const previousIndent = getIndent(text);
+    if (previousIndent >= indent) { continue; }
+    const parent = /^ *(['"]?)([\w-]+)\1\s*:\s*(?:#.*)?$/.exec(text);
+    if (!parent) { return undefined; }
+    parts.unshift(parent[2]);
+    indent = previousIndent;
+  }
+  return parts.length > 0 && indent === 0 ? parts.join('.') : undefined;
+}
 
-  return { key, colonIndex };
+function configAt(document: vscode.TextDocument, line: number, rawKey: string, indent: number): PnpmWorkspaceConfigEntry | undefined {
+  if (!indent) { return pnpmWorkspaceConfigMap.get(rawKey); }
+  const parent = parentPath(document, line, indent);
+  return parent ? nestedConfigMap.get(`${parent}.${rawKey}`) : undefined;
 }
 
 // ─── Hover Provider ───────────────────────────────────────────────────────────
@@ -88,15 +102,14 @@ export class PnpmWorkspaceHoverProvider implements vscode.HoverProvider {
 
     if (/^\s*#/.test(line) || /^\s*$/.test(line)) { return null; }
 
-    const parsed = parseTopLevelKey(line);
-    if (!parsed) { return null; }
-
-    if (position.character > parsed.colonIndex) { return null; }
-
-    const entry = pnpmWorkspaceConfigMap.get(parsed.key);
+    const colonIndex = line.indexOf(':');
+    if (colonIndex === -1 || position.character > colonIndex) { return null; }
+    const indent = getIndent(line);
+    const rawKey = line.substring(indent, colonIndex).trim().replace(/^(["'])(.*)\1$/, '$2');
+    const entry = configAt(document, position.line, rawKey, indent);
     if (!entry) { return null; }
 
-    const keyRange = new vscode.Range(position.line, 0, position.line, parsed.colonIndex);
+    const keyRange = new vscode.Range(position.line, indent, position.line, colonIndex);
     return new vscode.Hover(buildPnpmWorkspaceMarkdown(entry), keyRange);
   }
 }
@@ -113,12 +126,13 @@ export class PnpmWorkspaceCompletionProvider implements vscode.CompletionItemPro
     if (/^\s*#/.test(line)) { return null; }
 
     const colonIndex = line.indexOf(':');
+    const indent = getIndent(line);
     const textBeforeCursor = line.substring(0, position.character);
 
-    // ── Value completion: `key: ` (top-level scalar values only) ──────────────
-    if (colonIndex !== -1 && position.character > colonIndex && !/^\s/.test(line)) {
+    // ── Value completion for known scalar options ──────────────
+    if (colonIndex !== -1 && position.character > colonIndex) {
       const rawKey = line.substring(0, colonIndex).trim();
-      const entry = pnpmWorkspaceConfigMap.get(rawKey);
+      const entry = configAt(document, position.line, rawKey, indent);
       if (!entry?.validValues?.length) { return null; }
 
       return entry.validValues.map((val) => {
@@ -130,19 +144,25 @@ export class PnpmWorkspaceCompletionProvider implements vscode.CompletionItemPro
       });
     }
 
-    // ── Key completion: only at top-level (column 0) ──────────────────────────
-    if (/^\s+/.test(textBeforeCursor)) { return null; }
+    const parent = indent ? parentPath(document, position.line, indent) : undefined;
+    if (indent && !parent) { return null; }
 
     const typedPrefix = textBeforeCursor.trimStart();
+    const entries = parent
+      ? pnpmWorkspaceNestedConfigs.filter((entry) => entry.key.substring(0, entry.key.lastIndexOf('.')) === parent)
+      : pnpmWorkspaceConfigs;
+    if (!entries.length) { return null; }
 
-    return pnpmWorkspaceConfigs
-      .filter((entry) => entry.key.startsWith(typedPrefix))
-      .map((entry) => {
-        const item = new vscode.CompletionItem(entry.key, vscode.CompletionItemKind.Property);
+    return entries
+      .map((entry) => ({ entry, key: parent ? entry.key.slice(parent.length + 1) : entry.key }))
+      .filter(({ key }) => key.startsWith(typedPrefix))
+      .map(({ entry, key }) => {
+        const item = new vscode.CompletionItem(key, vscode.CompletionItemKind.Property);
 
         const badges: string[] = [];
         if (entry.deprecated) { badges.push('deprecated'); }
-        if (entry.since) { badges.push(`since v${entry.since}`); }
+        if (entry.sinceVersion) { badges.push(`since v${entry.sinceVersion}`); }
+        else if (entry.since) { badges.push(`since v${entry.since}`); }
 
         item.detail = [
           `[pnpm]`,
@@ -152,7 +172,7 @@ export class PnpmWorkspaceCompletionProvider implements vscode.CompletionItemPro
         ].join('  |  ');
 
         item.documentation = buildPnpmWorkspaceMarkdown(entry);
-        item.insertText = new vscode.SnippetString(`${entry.key}: \${1}`);
+        item.insertText = new vscode.SnippetString(`${key}: \${1}`);
         item.sortText = entry.deprecated ? `zz_${entry.key}` : entry.key;
 
         if (entry.deprecated) {
@@ -187,8 +207,8 @@ export class PnpmWorkspaceDiagnosticsProvider {
       const line = document.lineAt(i);
       const text = line.text;
 
-      // Skip blank/comment/indented lines (we only validate top-level keys)
-      if (/^\s*$/.test(text) || /^\s*#/.test(text) || /^\s+/.test(text)) { continue; }
+      if (/^\s*$/.test(text) || /^\s*#/.test(text)) { continue; }
+      const indent = getIndent(text);
 
       const colonIndex = text.indexOf(':');
       if (colonIndex === -1) { continue; }
@@ -196,8 +216,10 @@ export class PnpmWorkspaceDiagnosticsProvider {
       const rawKey = text.substring(0, colonIndex).trim();
       if (!rawKey || rawKey.startsWith('-')) { continue; }
 
-      const entry = pnpmWorkspaceConfigMap.get(rawKey);
+      const entry = configAt(document, i, rawKey, indent);
       if (!entry) {
+        // Unknown nested keys may be package names or other user-defined data.
+        if (indent) { continue; }
         const range = new vscode.Range(i, 0, i, colonIndex);
         const severity = deprecatedPnpmKeys[rawKey]
           ? vscode.DiagnosticSeverity.Warning
@@ -223,8 +245,8 @@ export class PnpmWorkspaceDiagnosticsProvider {
         diagnostics.push(diag);
       }
 
-      // Validate enum values for top-level scalar assignments only
-      const value = text.substring(colonIndex + 1).trim().replace(/^["']|["']$/g, '');
+      // Validate enum values for supported scalar assignments only
+      const value = text.substring(colonIndex + 1).replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, '');
       if (entry.validValues?.length && value.length > 0 && !value.startsWith('[') && !value.startsWith('{')) {
         if (!entry.validValues.includes(value)) {
           const valStart = colonIndex + 1 + text.substring(colonIndex + 1).search(/\S/);
