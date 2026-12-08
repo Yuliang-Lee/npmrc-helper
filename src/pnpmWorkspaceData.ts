@@ -7,6 +7,8 @@ export interface PnpmWorkspaceConfigEntry {
   description: string;
   /** Whether this key is deprecated */
   deprecated?: boolean;
+  removedIn?: number;
+  workspaceIgnored?: boolean;
   /** The pnpm major version this key first appeared */
   since?: number;
   /** Exact version for options added in a pnpm minor release. */
@@ -87,11 +89,11 @@ const workspaceOnlyFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'peerDependencyRules',
+    deprecated: true,
     default: '{}',
     type: 'Object',
     category: 'peers',
-    description:
-      'Rules for handling peer dependency warnings.\n\nFields:\n- `ignoreMissing`: Suppress missing peer warnings.\n- `allowedVersions`: Allow versions outside the declared range.\n- `allowAny`: Wildcard allow list.\n\nExample:\n```yaml\npeerDependencyRules:\n  ignoreMissing:\n    - "@babel/*"\n  allowedVersions:\n    react: "17"\n```',
+    description: 'Still read by pnpm 12. Use overrides with a :peer selector to change peer resolution. This is not a drop-in replacement for suppressing warnings.',
   },
   {
     key: 'allowedDeprecatedVersions',
@@ -103,11 +105,11 @@ const workspaceOnlyFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'updateConfig',
+    deprecated: true,
     default: '{}',
     type: 'Object',
     category: 'dependency',
-    description:
-      'Configuration for `pnpm update` / `pnpm outdated`.\n\nFields:\n- `ignoreDependencies`: Packages (or patterns) to skip when updating.\n\nExample:\n```yaml\nupdateConfig:\n  ignoreDependencies:\n    - load-json-file\n    - "@babel/*"\n```',
+    description: 'Still read by pnpm 12. Use update.ignoreDeps instead of updateConfig.ignoreDependencies.',
   },
   {
     key: 'supportedArchitectures',
@@ -119,11 +121,11 @@ const workspaceOnlyFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'ignoredOptionalDependencies',
+    deprecated: true,
     default: '[]',
     type: 'String[]',
     category: 'dependency',
-    description:
-      'Optional dependencies in this list will not be installed. Supports glob patterns.\n\nExample:\n```yaml\nignoredOptionalDependencies:\n  - "@esbuild/*"\n```',
+    description: 'Still read by pnpm 12. Use overrides with an :optional selector and a dash value to exclude an optional dependency.',
   },
   {
     key: 'minimumReleaseAge',
@@ -218,12 +220,12 @@ const workspaceOnlyFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'namedRegistries',
+    deprecated: true,
     default: 'undefined',
     type: 'Record<String, String>',
     since: 11,
     category: 'dependency',
-    description:
-      'Named registry aliases usable as install prefixes (e.g. `pnpm add work:@corp/lib`). The `gh:` alias is built-in and points at GitHub Packages.\n\nExample:\n```yaml\nnamedRegistries:\n  gh: https://npm.pkg.github.example.com/\n  work: https://npm.work.example.com/\n```\n(pnpm v11.1.0+)',
+    description: 'Still read by pnpm 12. Declare a prefix in the corresponding registries entry instead.',
   },
   {
     key: 'allowBuilds',
@@ -253,11 +255,11 @@ const workspaceOnlyFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'auditConfig',
+    deprecated: true,
     default: '{}',
     type: 'Object',
     category: 'misc',
-    description:
-      'Configure `pnpm audit` behaviour.\n\nFields:\n- `ignoreCves`: List of CVE ids to ignore.\n- `ignoreGhsas`: List of GitHub Advisory ids to ignore.\n\nExample:\n```yaml\nauditConfig:\n  ignoreCves:\n    - CVE-2019-10742\n```',
+    description: 'Still read by pnpm 12. Use audit.ignore for GHSA identifiers instead of auditConfig.ignoreGhsas.',
   },
   {
     key: 'packageConfigs',
@@ -297,6 +299,7 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'stateDir',
+    workspaceIgnored: true,
     default: 'Platform-dependent',
     type: 'path',
     category: 'store',
@@ -304,6 +307,7 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'globalDir',
+    workspaceIgnored: true,
     default: 'Platform-dependent',
     type: 'path',
     category: 'store',
@@ -311,6 +315,7 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'globalBinDir',
+    workspaceIgnored: true,
     default: 'Platform-dependent',
     type: 'path',
     category: 'store',
@@ -325,11 +330,11 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'useRunningStoreServer',
+    removedIn: 11,
     default: 'false',
     type: 'Boolean',
-    deprecated: true,
     category: 'store',
-    description: '**Deprecated**: Only allow installation with a store server. If no store server is running, installation fails.',
+    description: 'The pnpm store server was removed; no replacement is needed.',
   },
   {
     key: 'strictStorePkgContentCheck',
@@ -453,12 +458,12 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'enableGlobalVirtualStore',
+    deprecated: true,
     default: 'false',
     type: 'Boolean',
     since: 10,
     category: 'modules',
-    description:
-      'When enabled, `node_modules` contains symlinks to a central virtual store at `<store-path>/links` rather than to `node_modules/.pnpm`. Speeds up installs with a warm cache. Auto-disabled in CI. ⚠️ Has caveats with ESM modules that import undeclared deps. In pnpm v11, global installs and `pnpm dlx` use this by default. (pnpm v10.12.1+)',
+    description: 'Still read by pnpm 12. Use virtualStoreType: global for true or virtualStoreType: project for false.',
   },
 
   // ── Lockfile
@@ -688,10 +693,11 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'dedupePeerDependents',
+    deprecated: true,
     default: 'true',
     type: 'Boolean',
     category: 'peers',
-    description: 'Deduplicate packages with peer dependencies where possible.',
+    description: 'Still read by pnpm 12. Remove this setting when moving to pnpm 13.',
   },
   {
     key: 'strictPeerDependencies',
@@ -709,12 +715,12 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'dedupePeers',
+    deprecated: true,
     default: 'false',
     type: 'Boolean',
     since: 10,
     category: 'peers',
-    description:
-      'When enabled, peer dependency suffixes use version-only identifiers (`name@version`) instead of full dep paths, eliminating nested suffixes like `(foo@1.0.0(bar@2.0.0))`. Significantly reduces package instance count in projects with many recursive peer deps. Different from `dedupePeerDependents`. (pnpm v10.33.0+)',
+    description: 'Still read by pnpm 12. For lockfile references without peer suffixes, pnpm recommends lockfile.format: v13.',
   },
 
   // ── Scripts & Build ──────────────────────────────────────────────────────────
@@ -727,11 +733,11 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'ignoreDepScripts',
+    removedIn: 11,
     default: 'false',
     type: 'Boolean',
-    deprecated: true,
     category: 'scripts',
-    description: "**Deprecated** in favour of `allowBuilds`. Do not execute scripts defined in dependencies, but do run scripts of the project's own packages.",
+    description: 'Use allowBuilds for package-specific build approval; there is no exact equivalent.',
   },
   {
     key: 'childConcurrency',
@@ -749,10 +755,11 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'sideEffectsCacheReadonly',
+    deprecated: true,
     default: 'false',
     type: 'Boolean',
     category: 'scripts',
-    description: 'Only use the side effects cache if present; do not create new cache entries.',
+    description: 'Still read by pnpm 12. If true, use sideEffectsCache: { write: false } instead.',
   },
   {
     key: 'unsafePerm',
@@ -830,11 +837,11 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'useNodeVersion',
+    removedIn: 11,
     default: '""',
     type: 'semver',
     category: 'node',
-    description:
-      'The exact Node.js version to use for the project runtime. pnpm will automatically download and use this version.',
+    description: 'Declare devEngines.runtime or engines.runtime in the root package.json.',
   },
   {
     key: 'runtimeOnFail',
@@ -867,30 +874,27 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'managePackageManagerVersions',
+    removedIn: 11,
     default: 'true',
     type: 'Boolean',
-    deprecated: true,
     category: 'node',
-    description:
-      '**Removed in v11**: Use `pmOnFail: download` (default) or `pmOnFail: ignore` instead.',
+    description: 'Use pmOnFail: download for true or pmOnFail: ignore for false.',
   },
   {
     key: 'packageManagerStrict',
+    removedIn: 11,
     default: 'true',
     type: 'Boolean',
-    deprecated: true,
     category: 'node',
-    description:
-      '**Removed in v11**: Use `pmOnFail: warn` instead.',
+    description: 'Use pmOnFail: warn for the previous false behavior.',
   },
   {
     key: 'packageManagerStrictVersion',
+    removedIn: 11,
     default: 'false',
     type: 'Boolean',
-    deprecated: true,
     category: 'node',
-    description:
-      '**Removed in v11**: Use `pmOnFail: error` instead.',
+    description: 'Use pmOnFail: error for the previous true behavior.',
   },
   {
     key: 'engineStrict',
@@ -971,6 +975,7 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'ci',
+    workspaceIgnored: true,
     default: 'auto-detected',
     type: 'Boolean',
     since: 10,
@@ -1041,11 +1046,11 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'registrySupportsTimeField',
+    deprecated: true,
     default: 'false',
     type: 'Boolean',
     category: 'misc',
-    description:
-      'Set to `true` if your registry returns a `time` field in abbreviated metadata (e.g. Verdaccio v5.15.1+). Speeds up `time-based` resolution.',
+    description: 'Still read by pnpm 12. Set supportsTimeField on the registry entry in registries instead.',
   },
   {
     key: 'catalogMode',
@@ -1059,11 +1064,12 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'cleanupUnusedCatalogs',
+    deprecated: true,
     default: 'false',
     type: 'Boolean',
     since: 10,
     category: 'misc',
-    description: 'When `true`, pnpm removes unused catalog entries during installation. (pnpm v10.15.0+)',
+    description: 'Still read by pnpm 12. Use catalog.unused: prune with dependency selectors under catalog.entries.',
   },
   {
     key: 'savePrefix',
@@ -1099,6 +1105,7 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'npmrcAuthFile',
+    workspaceIgnored: true,
     default: '~/.npmrc',
     type: 'path',
     since: 11,
@@ -1147,6 +1154,70 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
     description:
       'During installation pnpm auto-patches some dependencies using `@yarnpkg/extensions`. Set to `true` to disable these auto-patches.',
   },
+  {
+    key: 'auditLevel',
+    default: 'low',
+    type: 'String',
+    category: 'misc',
+    deprecated: true,
+    description: 'Still read by pnpm 12. Use audit.level instead.',
+  },
+  {
+    key: 'onlyBuiltDependencies',
+    default: '[]',
+    type: 'String[]',
+    category: 'misc',
+    removedIn: 11,
+    description: 'Use allowBuilds to allow a dependency to run build scripts.',
+  },
+  {
+    key: 'onlyBuiltDependenciesFile',
+    default: 'undefined',
+    type: 'Path',
+    category: 'misc',
+    removedIn: 11,
+    description: 'Move build permissions from the referenced file into allowBuilds.',
+  },
+  {
+    key: 'neverBuiltDependencies',
+    default: '[]',
+    type: 'String[]',
+    category: 'misc',
+    removedIn: 11,
+    description: 'Set the dependency to false in allowBuilds.',
+  },
+  {
+    key: 'ignoredBuiltDependencies',
+    default: '[]',
+    type: 'String[]',
+    category: 'misc',
+    removedIn: 11,
+    description: 'Set the dependency to false in allowBuilds.',
+  },
+  {
+    key: 'ignorePatchFailures',
+    default: 'false',
+    type: 'Boolean',
+    category: 'misc',
+    removedIn: 11,
+    description: 'Patch failures now stop installation. Fix the patch or remove it.',
+  },
+  {
+    key: 'allowNonAppliedPatches',
+    default: 'false',
+    type: 'Boolean',
+    category: 'misc',
+    removedIn: 11,
+    description: 'Use allowUnusedPatches for patches that match no package.',
+  },
+  {
+    key: 'allowUnusedPatches',
+    default: 'false',
+    type: 'Boolean',
+    category: 'misc',
+    since: 11,
+    description: 'Allow recorded patches that do not match any installed dependency.',
+  },
   // Settings documented for the pnpm 12 workspace configuration.
   {
     key: 'ghReleaseTools',
@@ -1160,11 +1231,12 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'warnUnusedOverrides',
+    deprecated: true,
     default: 'true',
     type: 'Boolean',
     category: 'dependency',
     docsUrl: 'https://pnpm.io/settings/dependency-resolution#warnunusedoverrides',
-    description: 'Warn about selectors in workspace overrides that match no dependency.',
+    description: 'Still read by pnpm 12. Use overrides.unused with selectors under overrides.rules.',
   },
   {
     key: 'update',
@@ -1246,22 +1318,22 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'nodeExperimentalPackageMap',
+    deprecated: true,
     default: 'false',
     type: 'Boolean',
     category: 'modules',
-    deprecated: true,
     docsUrl: 'https://pnpm.io/settings/node-modules#nodeexperimentalpackagemap',
-    description: 'Use nodePackageMap.mode instead.',
+    description: 'Still read by pnpm 12. Use nodePackageMap.mode: load for true or nodePackageMap.mode: off for false.',
   },
   {
     key: 'nodePackageMapType',
+    deprecated: true,
     default: 'standard',
     type: 'String',
     category: 'modules',
     validValues: ['standard', 'loose'],
-    deprecated: true,
     docsUrl: 'https://pnpm.io/settings/node-modules#nodepackagemaptype-1',
-    description: 'Use nodePackageMap.type instead.',
+    description: 'Still read by pnpm 12. Use nodePackageMap.type instead.',
   },
   {
     key: 'virtualStoreType',
@@ -1590,11 +1662,12 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
   },
   {
     key: 'catalogPrune',
+    deprecated: true,
     default: 'false',
     type: 'Boolean',
     category: 'misc',
     docsUrl: 'https://pnpm.io/settings/other#catalogprune',
-    description: 'Remove unused catalog entries when updating the lockfile.',
+    description: 'Still read by pnpm 12. Use catalog.unused: prune with dependency selectors under catalog.entries.',
   },
   {
     key: 'python',
@@ -1618,6 +1691,15 @@ const settingsFields: PnpmWorkspaceConfigEntry[] = [
 
 /** Known block-mapping children; not suggested as top-level keys. */
 export const pnpmWorkspaceNestedConfigs: PnpmWorkspaceConfigEntry[] = [
+  {
+    key: 'versioning.publishedPrivatePackages',
+    default: '[]',
+    type: 'String[]',
+    category: 'workspace',
+    sinceVersion: '12.28.0',
+    docsUrl: 'https://pnpm.io/settings/versioning#versioningpublishedprivatepackages',
+    description: 'Treat listed private workspace packages as published when computing releases and storing changelogs.',
+  },
   {
     key: 'supportedArchitectures.resolve',
     default: 'Default resolution coverage',
@@ -1890,11 +1972,10 @@ export const deprecatedPnpmKeys: Record<string, DeprecatedKeyHint> = {
   // users who paste old `.npmrc` snippets into `pnpm-workspace.yaml`).
   'store-dir': { replacement: 'storeDir' },
   'cache-dir': { replacement: 'cacheDir' },
-  'state-dir': { replacement: 'stateDir' },
-  'global-dir': { replacement: 'globalDir' },
-  'global-bin-dir': { replacement: 'globalBinDir' },
+  'state-dir': { replacement: 'stateDir', note: 'Set it in global config.yaml, not pnpm-workspace.yaml.' },
+  'global-dir': { replacement: 'globalDir', note: 'Set it in global config.yaml, not pnpm-workspace.yaml.' },
+  'global-bin-dir': { replacement: 'globalBinDir', note: 'Set it in global config.yaml, not pnpm-workspace.yaml.' },
   'verify-store-integrity': { replacement: 'verifyStoreIntegrity' },
-  'use-running-store-server': { replacement: 'useRunningStoreServer' },
   'strict-store-pkg-content-check': { replacement: 'strictStorePkgContentCheck' },
   'hoist-workspace-packages': { replacement: 'hoistWorkspacePackages' },
   'hoist-pattern': { replacement: 'hoistPattern' },
@@ -1937,7 +2018,7 @@ export const deprecatedPnpmKeys: Record<string, DeprecatedKeyHint> = {
   'dedupe-peers': { replacement: 'dedupePeers' },
   'strict-peer-dependencies': { replacement: 'strictPeerDependencies' },
   'resolve-peers-from-workspace-root': { replacement: 'resolvePeersFromWorkspaceRoot' },
-  'ignore-dep-scripts': { replacement: 'ignoreDepScripts' },
+  'ignore-dep-scripts': { replacement: 'allowBuilds', note: 'Removed in pnpm v11; there is no exact equivalent.' },
   'child-concurrency': { replacement: 'childConcurrency' },
   'side-effects-cache': { replacement: 'sideEffectsCache' },
   'side-effects-cache-readonly': { replacement: 'sideEffectsCacheReadonly' },
@@ -1959,14 +2040,14 @@ export const deprecatedPnpmKeys: Record<string, DeprecatedKeyHint> = {
   'script-shell': { replacement: 'scriptShell' },
   'node-options': { replacement: 'nodeOptions' },
   'prefer-symlinked-executables': { replacement: 'preferSymlinkedExecutables' },
-  'use-node-version': { replacement: 'useNodeVersion' },
+  'use-node-version': { replacement: 'devEngines.runtime in the root package.json' },
   'node-version': { replacement: 'nodeVersion' },
   'runtime-on-fail': { replacement: 'runtimeOnFail' },
   'node-download-mirrors': { replacement: 'nodeDownloadMirrors' },
   'pm-on-fail': { replacement: 'pmOnFail' },
-  'manage-package-manager-versions': { replacement: 'managePackageManagerVersions' },
-  'package-manager-strict': { replacement: 'packageManagerStrict' },
-  'package-manager-strict-version': { replacement: 'packageManagerStrictVersion' },
+  'manage-package-manager-versions': { replacement: 'pmOnFail', note: 'Use download for true or ignore for false.' },
+  'package-manager-strict': { replacement: 'pmOnFail', note: 'Use warn for the previous false behavior.' },
+  'package-manager-strict-version': { replacement: 'pmOnFail', note: 'Use error for the previous true behavior.' },
   'engine-strict': { replacement: 'engineStrict' },
   'extend-node-path': { replacement: 'extendNodePath' },
   'use-stderr': { replacement: 'useStderr' },
@@ -1984,7 +2065,7 @@ export const deprecatedPnpmKeys: Record<string, DeprecatedKeyHint> = {
   'resolution-mode': { replacement: 'resolutionMode' },
   'registry-supports-time-field': { replacement: 'registrySupportsTimeField' },
   'catalog-mode': { replacement: 'catalogMode' },
-  'cleanup-unused-catalogs': { replacement: 'cleanupUnusedCatalogs' },
+  'cleanup-unused-catalogs': { replacement: 'catalog.unused', note: 'Put dependency selectors under catalog.entries.' },
   'save-prefix': { replacement: 'savePrefix' },
   'save-exact': { replacement: 'saveExact' },
   'global-pnpmfile': { replacement: 'globalPnpmfile' },
@@ -1993,5 +2074,5 @@ export const deprecatedPnpmKeys: Record<string, DeprecatedKeyHint> = {
   'dedupe-direct-deps': { replacement: 'dedupeDirectDeps' },
   'optimistic-repeat-install': { replacement: 'optimisticRepeatInstall' },
   'ignore-compatibility-db': { replacement: 'ignoreCompatibilityDb' },
-  'npmrc-auth-file': { replacement: 'npmrcAuthFile' },
+  'npmrc-auth-file': { replacement: 'npmrcAuthFile', note: 'Set it in global config.yaml, not pnpm-workspace.yaml.' },
 };

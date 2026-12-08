@@ -12,8 +12,8 @@ export interface NpmrcConfigEntry {
   packageManager: PackageManager[];
   /** Whether this key is deprecated in its package manager */
   deprecated?: boolean;
-  /** For npm keys: the npm major version this key was removed (no longer supported) */
-  removedIn?: number;
+  /** For npm keys: the npm version that removed this setting. */
+  removedIn?: number | string;
   /** For npm keys: the npm major version this key first appeared */
   since?: number;
   /** Allowed enum values */
@@ -78,7 +78,15 @@ const npmConfigs: NpmrcConfigEntry[] = [
     key: 'always-auth',
     default: 'false',
     type: 'Boolean',
-    packageManager: ['npm', 'pnpm'],
+    packageManager: ['npm'],
+    removedIn: '7.12.0',
+    description: 'Legacy npm registry authentication setting. Use registry-scoped credentials instead.',
+  },
+  {
+    key: 'always-auth',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['pnpm'],
     description:
       'Force npm/pnpm to always require authentication when accessing the registry, even for `GET` requests.',
   },
@@ -593,6 +601,7 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: 'GID of the current process',
     type: 'String | Number',
     packageManager: ['npm'],
+    removedIn: 7,
     description: 'The group to use when running package scripts in global mode as the root user.',
   },
   {
@@ -635,8 +644,8 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: 'false',
     type: 'Boolean',
     packageManager: ['npm'],
-    deprecated: true,
-    description: '**Deprecated**: When `true`, npm will not run `prepublish` scripts.',
+    removedIn: '7.7.0',
+    description: 'Historical switch to skip prepublish scripts. No longer recognized by modern npm.',
   },
   {
     key: 'ignore-scripts',
@@ -1429,7 +1438,8 @@ const npmConfigs: NpmrcConfigEntry[] = [
     type: 'Boolean',
     packageManager: ['npm'],
     deprecated: true,
-    description: '**Deprecated**: Alias for `--package-lock`.',
+    removedIn: 12,
+    description: 'Deprecated alias for `package-lock` through npm 11. Use `package-lock` instead. If your project uses `npm-shrinkwrap.json`, migrate it to `package-lock.json` before using npm 12.',
   },
   {
     key: 'sign-git-commit',

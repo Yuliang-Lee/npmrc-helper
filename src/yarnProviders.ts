@@ -3,6 +3,42 @@ import { YarnConfigEntry, yarnConfigMap, yarnConfigs } from './yarnData';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+const npmScopeOptions = [
+  'npmRegistryServer', 'npmPublishRegistry', 'npmAuditRegistry',
+  'npmAlwaysAuth', 'npmAuthIdent', 'npmAuthToken', 'npmMinimalAgeGate',
+];
+
+function isNpmScopeBody(document: vscode.TextDocument, line: number, indent: number): boolean {
+  if (!indent) { return false; }
+  let sawScope = false;
+  for (let i = line - 1; i >= 0; i--) {
+    const text = document.lineAt(i).text;
+    if (/^\s*(?:#.*)?$/.test(text)) { continue; }
+    const previousIndent = text.search(/\S/);
+    if (previousIndent >= indent) { continue; }
+    if (sawScope) { return previousIndent === 0 && /^npmScopes:\s*(?:#.*)?$/.test(text); }
+    if (!previousIndent || !/^ +(["']?)[@\w.-]+\1:\s*(?:#.*)?$/.test(text)) { return false; }
+    sawScope = true;
+    indent = previousIndent;
+  }
+  return false;
+}
+
+function entryFor(document: vscode.TextDocument, line: number, key: string, indent: number): YarnConfigEntry | undefined {
+  if (indent === 0 || (npmScopeOptions.includes(key) && isNpmScopeBody(document, line, indent))) {
+    return yarnConfigMap.get(key);
+  }
+  return undefined;
+}
+
+function lifecycleLabel(entry: YarnConfigEntry): string | undefined {
+  if (entry.legacyStatus === 'removed') {
+    return entry.removedIn ? `Removed in Yarn ${entry.removedIn}` : 'Removed in current Yarn';
+  }
+  if (entry.legacyStatus === 'unsupported') { return 'Unsupported in .yarnrc.yml'; }
+  return entry.deprecated ? 'Deprecated' : undefined;
+}
+
 function buildYarnMarkdown(entry: YarnConfigEntry): vscode.MarkdownString {
   const md = new vscode.MarkdownString('', true);
   md.isTrusted = true;
@@ -10,8 +46,12 @@ function buildYarnMarkdown(entry: YarnConfigEntry): vscode.MarkdownString {
 
   md.appendMarkdown(`### \`${entry.key}\`\n\n`);
 
-  if (entry.deprecated) {
-    md.appendMarkdown(`> ⚠️ **Deprecated**\n\n`);
+  const lifecycle = lifecycleLabel(entry);
+  if (lifecycle) {
+    md.appendMarkdown(`> ⚠️ **${lifecycle}**\n\n`);
+  }
+  if (entry.replacement) {
+    md.appendMarkdown(`Use \`${entry.replacement}\` instead.\n\n`);
   }
 
   // Badge
@@ -33,7 +73,7 @@ function buildYarnMarkdown(entry: YarnConfigEntry): vscode.MarkdownString {
   md.appendMarkdown(entry.description);
 
   md.appendMarkdown(
-    `\n\n---\n[📖 Yarn docs](https://yarnpkg.com/configuration/yarnrc#${entry.key})`
+    `\n\n---\n[📖 Yarn docs](${entry.docsUrl ?? `https://yarnpkg.com/configuration/yarnrc#${entry.key}`})`
   );
 
   return md;
@@ -57,7 +97,7 @@ export class YarnrcHoverProvider implements vscode.HoverProvider {
     if (position.character > colonIndex) { return null; }
 
     const rawKey = line.substring(0, colonIndex).trim();
-    const entry = yarnConfigMap.get(rawKey);
+    const entry = entryFor(document, position.line, rawKey, line.search(/\S/));
     if (!entry) { return null; }
 
     const keyStart = line.search(/\S/);
@@ -80,11 +120,14 @@ export class YarnrcCompletionProvider implements vscode.CompletionItemProvider {
 
     const colonIndex = line.indexOf(':');
     const textBeforeCursor = line.substring(0, position.character);
+    const indent = line.match(/^ */)?.[0].length ?? 0;
+    const inNpmScope = isNpmScopeBody(document, position.line, indent);
+    if (indent && !inNpmScope) { return null; }
 
     // Value completion: after `key: ` and we have valid values
     if (colonIndex !== -1 && position.character > colonIndex) {
       const rawKey = line.substring(0, colonIndex).trim();
-      const entry = yarnConfigMap.get(rawKey);
+      const entry = entryFor(document, position.line, rawKey, indent);
       if (!entry?.validValues?.length) { return null; }
 
       return entry.validValues.map((val) => {
@@ -96,16 +139,15 @@ export class YarnrcCompletionProvider implements vscode.CompletionItemProvider {
       });
     }
 
-    // Key completion: beginning of line
-    if (colonIndex !== -1 && position.character > colonIndex) { return null; }
+    // Key completion: top-level settings and known fields inside npmScopes.
 
     const typedPrefix = textBeforeCursor.trimStart();
 
     return yarnConfigs
-      .filter((entry) => entry.key.startsWith(typedPrefix))
+      .filter((entry) => !entry.legacyStatus && (!inNpmScope || npmScopeOptions.includes(entry.key)) && entry.key.startsWith(typedPrefix))
       .map((entry) => {
         const item = new vscode.CompletionItem(entry.key, vscode.CompletionItemKind.Property);
-        item.detail = `Type: ${entry.type}  |  Default: ${entry.default}`;
+        item.detail = `Type: ${entry.type}  |  Default: ${entry.default}${entry.deprecated ? "  |  Deprecated" : ""}`;
         item.documentation = buildYarnMarkdown(entry);
         item.insertText = new vscode.SnippetString(`${entry.key}: \${1}`);
         item.sortText = entry.deprecated ? `zz_${entry.key}` : entry.key;
@@ -164,20 +206,22 @@ export class YarnrcDiagnosticsProvider {
         continue;
       }
 
-      if (entry.deprecated) {
+      const lifecycle = lifecycleLabel(entry);
+      if (lifecycle) {
         const keyStart = text.search(/\S/);
         const range = new vscode.Range(i, keyStart, i, colonIndex);
         const diag = new vscode.Diagnostic(
           range,
-          `"${rawKey}" is deprecated.`,
-          vscode.DiagnosticSeverity.Hint
+          `"${rawKey}": ${lifecycle}. ${entry.replacement ? `Use "${entry.replacement}" instead.` : entry.description}`,
+          entry.legacyStatus ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Hint
         );
-        diag.tags = [vscode.DiagnosticTag.Deprecated];
+        if (entry.legacyStatus !== 'unsupported') { diag.tags = [vscode.DiagnosticTag.Deprecated]; }
         diagnostics.push(diag);
+        if (entry.legacyStatus) { continue; }
       }
 
       // Enum value check for single-line assignments (`key: value`)
-      const value = text.substring(colonIndex + 1).trim().replace(/^["']|["']$/g, '');
+      const value = text.substring(colonIndex + 1).replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, '');
       if (entry.validValues?.length && value.length > 0 && !value.startsWith('[') && !value.startsWith('{')) {
         if (!entry.validValues.includes(value)) {
           const valStart = colonIndex + 1 + text.substring(colonIndex + 1).search(/\S/);
@@ -194,6 +238,10 @@ export class YarnrcDiagnosticsProvider {
     }
 
     this.collection.set(document.uri, diagnostics);
+  }
+
+  getDiagnostics(document: vscode.TextDocument): readonly vscode.Diagnostic[] {
+    return this.collection.get(document.uri) ?? [];
   }
 
   clearDiagnostics(document: vscode.TextDocument): void {

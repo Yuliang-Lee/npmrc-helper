@@ -273,3 +273,38 @@ suite('PnpmWorkspaceDiagnosticsProvider', () => {
     assert.strictEqual(provider.getDiagnostics(doc).length, 0, 'Should have no diagnostics after clear');
   });
 });
+
+suite('pnpm workspace setting lifecycle', () => {
+  test('distinguishes a removal, a live deprecated option, and a global-only option', async () => {
+    const doc = await createPnpmWorkspaceDocument([
+      'managePackageManagerVersions: true',
+      'enableGlobalVirtualStore: true',
+      'stateDir: ./state',
+      'allowUnusedPatches: true',
+    ].join('\n'));
+    const provider = new PnpmWorkspaceDiagnosticsProvider();
+    try {
+      provider.updateDiagnostics(doc);
+      const result = provider.getDiagnostics(doc);
+      assert.strictEqual(result.length, 3);
+      assert.strictEqual(result[0].severity, vscode.DiagnosticSeverity.Warning);
+      assert.match(result[0].message, /removed in pnpm v11.*pmOnFail/);
+      assert.strictEqual(result[1].severity, vscode.DiagnosticSeverity.Hint);
+      assert.match(result[1].message, /deprecated.*Still read by pnpm 12.*virtualStoreType/);
+      assert.match(result[2].message, /ignored in a project workspace file.*global config.yaml/);
+    } finally {
+      provider.dispose();
+    }
+  });
+
+  test('shows version-specific hints for removed and new keys', async () => {
+    const doc = await createPnpmWorkspaceDocument('useNodeVersion: 24.0.0\nversioning:\n  publishedPrivatePackages: []\n');
+    const hover = new PnpmWorkspaceHoverProvider();
+    const removed = (await hover.provideHover(doc, new vscode.Position(0, 3)))?.contents[0];
+    const added = (await hover.provideHover(doc, new vscode.Position(2, 5)))?.contents[0];
+    assert.ok(removed instanceof vscode.MarkdownString);
+    assert.ok(added instanceof vscode.MarkdownString);
+    assert.match(removed.value, /Removed in pnpm v11/);
+    assert.match(added.value, /12\.28\.0/);
+  });
+});

@@ -20,7 +20,11 @@ function buildPnpmWorkspaceMarkdown(entry: PnpmWorkspaceConfigEntry): vscode.Mar
 
   md.appendMarkdown(`### \`${entry.key}\`\n\n`);
 
-  if (entry.deprecated) {
+  if (entry.removedIn) {
+    md.appendMarkdown(`> **Removed in pnpm v${entry.removedIn}**\n\n`);
+  } else if (entry.workspaceIgnored) {
+    md.appendMarkdown('> **Ignored in project workspace files**. Use the global configuration instead.\n\n');
+  } else if (entry.deprecated) {
     md.appendMarkdown(`> ⚠️ **Deprecated**\n\n`);
   }
 
@@ -133,7 +137,7 @@ export class PnpmWorkspaceCompletionProvider implements vscode.CompletionItemPro
     if (colonIndex !== -1 && position.character > colonIndex) {
       const rawKey = line.substring(0, colonIndex).trim();
       const entry = configAt(document, position.line, rawKey, indent);
-      if (!entry?.validValues?.length) { return null; }
+      if (entry?.removedIn || entry?.workspaceIgnored || !entry?.validValues?.length) { return null; }
 
       return entry.validValues.map((val) => {
         const item = new vscode.CompletionItem(val, vscode.CompletionItemKind.EnumMember);
@@ -160,7 +164,9 @@ export class PnpmWorkspaceCompletionProvider implements vscode.CompletionItemPro
         const item = new vscode.CompletionItem(key, vscode.CompletionItemKind.Property);
 
         const badges: string[] = [];
-        if (entry.deprecated) { badges.push('deprecated'); }
+        if (entry.removedIn) { badges.push(`removed in v${entry.removedIn}`); }
+        else if (entry.workspaceIgnored) { badges.push('ignored in project workspace'); }
+        else if (entry.deprecated) { badges.push('deprecated'); }
         if (entry.sinceVersion) { badges.push(`since v${entry.sinceVersion}`); }
         else if (entry.since) { badges.push(`since v${entry.since}`); }
 
@@ -173,9 +179,9 @@ export class PnpmWorkspaceCompletionProvider implements vscode.CompletionItemPro
 
         item.documentation = buildPnpmWorkspaceMarkdown(entry);
         item.insertText = new vscode.SnippetString(`${key}: \${1}`);
-        item.sortText = entry.deprecated ? `zz_${entry.key}` : entry.key;
+        item.sortText = entry.removedIn || entry.workspaceIgnored || entry.deprecated ? `zz_${entry.key}` : entry.key;
 
-        if (entry.deprecated) {
+        if (entry.removedIn || entry.deprecated) {
           item.tags = [vscode.CompletionItemTag.Deprecated];
         }
 
@@ -230,6 +236,18 @@ export class PnpmWorkspaceDiagnosticsProvider {
           diag.tags = [vscode.DiagnosticTag.Deprecated];
         }
         diagnostics.push(diag);
+        continue;
+      }
+
+      if (entry.removedIn || entry.workspaceIgnored) {
+        const range = new vscode.Range(i, indent, i, colonIndex);
+        const status = entry.removedIn
+          ? `was removed in pnpm v${entry.removedIn}`
+          : 'is ignored in a project workspace file; use global config.yaml instead';
+        const reason = entry.removedIn ? ` ${entry.description}` : '';
+        const diagnostic = new vscode.Diagnostic(range, `"${rawKey}" ${status}.${reason}`, vscode.DiagnosticSeverity.Warning);
+        if (entry.removedIn) { diagnostic.tags = [vscode.DiagnosticTag.Deprecated]; }
+        diagnostics.push(diagnostic);
         continue;
       }
 

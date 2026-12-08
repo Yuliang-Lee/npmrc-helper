@@ -4,6 +4,10 @@ export interface YarnConfigEntry {
   default: string;
   description: string;
   deprecated?: boolean;
+  legacyStatus?: 'removed' | 'unsupported';
+  removedIn?: string;
+  replacement?: string;
+  docsUrl?: string;
   validValues?: string[];
   /** npm .npmrc equivalent key, if any */
   npmEquivalent?: string;
@@ -61,7 +65,7 @@ export const yarnConfigs: YarnConfigEntry[] = [
     type: 'Object',
     default: '{}',
     description:
-      'Registry configuration per scope. Overrides `npmRegistryServer` for matching scopes.\n\nExample:\n```yaml\nnpmScopes:\n  "@mycompany":\n    npmRegistryServer: "https://registry.mycompany.com"\n    npmAuthToken: "${COMPANY_TOKEN}"\n```',
+      'Registry configuration per scope. Overrides `npmRegistryServer` for matching scopes. Set `npmMinimalAgeGate` under a scope to override the global release-age check for that scope.\n\nExample:\n```yaml\nnpmScopes:\n  "mycompany":\n    npmRegistryServer: "https://registry.mycompany.com"\n    npmAuthToken: "${COMPANY_TOKEN}"\n```',
   },
   {
     key: 'npmRegistries',
@@ -206,10 +210,10 @@ export const yarnConfigs: YarnConfigEntry[] = [
   {
     key: 'cacheMigrationMode',
     type: '"required-only" | "match-spec" | "always"',
-    default: 'required-only',
+    default: 'always',
     validValues: ['required-only', 'match-spec', 'always'],
     description:
-      'Controls when the cache is refreshed.\n\n- `required-only` *(default)*: Only migrate entries that are required.\n- `match-spec`: Migrate entries matching current install spec.\n- `always`: Always refresh the cache.',
+      'Controls when the cache is refreshed.\n\n- `required-only`: Only migrate entries that are required.\n- `match-spec`: Migrate entries matching current install spec.\n- `always` *(default)*: Always refresh the cache.',
   },
 
   // ─── Dependency resolution ────────────────────────────────────────────────
@@ -262,12 +266,6 @@ export const yarnConfigs: YarnConfigEntry[] = [
     description: 'Directory for unplugged packages (packages that cannot run from zip archives).',
   },
   {
-    key: 'pnpStoreFolder',
-    type: 'path',
-    default: 'node_modules/.store',
-    description: 'pnpm store folder when `nodeLinker=pnpm`.',
-  },
-  {
     key: 'packageExtensions',
     type: 'Object',
     default: '{}',
@@ -311,16 +309,9 @@ export const yarnConfigs: YarnConfigEntry[] = [
   {
     key: 'enableScripts',
     type: 'Boolean',
-    default: 'true',
+    default: 'false',
     npmEquivalent: 'ignore-scripts',
-    description: 'When `false`, lifecycle scripts (`postinstall`, etc.) are not executed.',
-  },
-  {
-    key: 'scriptShell',
-    type: 'path',
-    default: '""',
-    npmEquivalent: 'script-shell',
-    description: 'Shell executable used for running scripts with `yarn run`.',
+    description: 'When `false`, third-party dependency install scripts are disabled by default.',
   },
   {
     key: 'enableInlineBuilds',
@@ -354,7 +345,7 @@ export const yarnConfigs: YarnConfigEntry[] = [
   {
     key: 'npmMinimalAgeGate',
     type: 'String',
-    default: '""',
+    default: '1d',
     description:
       'Minimum age a package version must have before Yarn installs it. Accepts duration strings like `3d`, `12h`.',
   },
@@ -374,14 +365,14 @@ export const yarnConfigs: YarnConfigEntry[] = [
     key: 'npmPreapprovedPackages',
     type: 'String[]',
     default: '[]',
-    description: 'Packages exempt from all security checks.',
+    description: 'Packages exempt from the minimum release-age check.',
   },
 
   // ─── Install behaviour ───────────────────────────────────────────────────
   {
     key: 'immutablePatterns',
     type: 'String[]',
-    default: '["**/.pnp.*"]',
+    default: '[]',
     description: 'Glob patterns for files that must not change during `yarn install`.',
   },
   {
@@ -596,6 +587,213 @@ export const yarnConfigs: YarnConfigEntry[] = [
     type: 'String[]',
     default: '[".env.yarn"]',
     description: 'List of `.env`-style files to inject into the environment before running scripts.',
+  },
+  // ─── Yarn 4.19 coverage ───────────────────────────────────────────────────
+  {
+    key: 'catalog',
+    type: 'Record<String, String>',
+    default: '{}',
+    description: 'Default dependency ranges shared by workspaces through the catalog: protocol.',
+  },
+  {
+    key: 'catalogs',
+    type: 'Record<String, Record<String, String>>',
+    default: '{}',
+    description: 'Named catalogs of dependency ranges, referenced as catalog:<name>.',
+  },
+  {
+    key: 'cloneConcurrency',
+    type: 'Number',
+    default: '2',
+    description: 'Maximum number of concurrent Git repository clones.',
+  },
+  {
+    key: 'approvedGitRepositories',
+    type: 'String[]',
+    default: '[]',
+    description: 'Allow Git dependencies only from repositories matching the configured URL patterns.',
+  },
+  {
+    key: 'enableInlineHunks',
+    type: 'Boolean',
+    default: 'false',
+    description: 'Print the parts of a patch that Yarn could not apply.',
+  },
+  {
+    key: 'enableMirror',
+    type: 'Boolean',
+    default: 'true',
+    description: 'Use the global cache as a mirror when enableGlobalCache is disabled.',
+  },
+  {
+    key: 'nodeExperimentalPackageMap',
+    type: 'Boolean',
+    default: 'false',
+    description: 'Enable Node.js experimental package-map loading for the node-modules or pnpm linkers.',
+  },
+  {
+    key: 'nodePackageMapType',
+    type: 'String',
+    default: 'standard',
+    validValues: ['standard', 'loose'],
+    description: 'Choose declared dependency mappings or mappings that follow the hoisted layout.',
+  },
+  {
+    key: 'pnpmStoreFolder',
+    type: 'Path',
+    default: './node_modules/.store',
+    description: 'Set the store directory used by Yarn\'s pnpm linker.',
+  },
+  {
+    key: 'pnpShebang',
+    type: 'String',
+    default: '#!/usr/bin/env node',
+    description: 'Set the interpreter line before the generated Plug\'n\'Play script.',
+  },
+  {
+    key: 'preferDeferredVersions',
+    type: 'Boolean',
+    default: 'false',
+    description: 'Defer changes by default when using yarn version commands.',
+  },
+  {
+    key: 'taskPoolMode',
+    type: 'String',
+    default: 'workers',
+    validValues: ['async', 'workers'],
+    description: 'Choose workers or in-thread asynchronous execution for heavy tasks.',
+  },
+  {
+    key: 'telemetryInterval',
+    type: 'Duration',
+    default: '7d',
+    description: 'Minimum interval between telemetry uploads.',
+  },
+  {
+    key: 'telemetryUserId',
+    type: 'String or null',
+    default: 'null',
+    description: 'Optional identifier for Yarn telemetry. Leave unset to send no user-defined identifier.',
+  },
+  {
+    key: 'tsEnableAutoTypes',
+    type: 'Boolean or null',
+    default: 'null',
+    description:
+      'Add available @types packages automatically. When unset, Yarn detects whether the project has a tsconfig.json.',
+  },
+  {
+    key: 'enableTips',
+    type: 'Boolean',
+    default: 'true outside CI',
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/packages/yarnpkg-core/sources/Configuration.ts',
+    description: 'Allow Yarn to show an installation tip.',
+  },
+  {
+    key: 'enableStrictSettings',
+    type: 'Boolean',
+    default: 'true',
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/packages/yarnpkg-core/sources/Configuration.ts',
+    description: 'Reject unrecognized settings.',
+  },
+  {
+    key: 'enableCacheClean',
+    type: 'Boolean',
+    default: 'true',
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/packages/yarnpkg-core/sources/Configuration.ts',
+    description: 'Allow the yarn cache clean command.',
+  },
+  {
+    key: 'initEditorConfig',
+    type: 'Object',
+    default: '{}',
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/packages/plugin-init/sources/index.ts',
+    description: 'Provide extra .editorconfig rules for Yarn\'s project initializer.',
+  },
+  {
+    key: 'minizip',
+    type: 'Boolean',
+    default: 'false',
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/packages/plugin-pnp/sources/index.ts',
+    description: 'Use minizip to extract archives.',
+  },
+  {
+    key: 'pnpZipBackend',
+    type: 'String',
+    default: 'libzip',
+    validValues: ['libzip', 'js'],
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/packages/plugin-pnp/sources/index.ts',
+    description: 'Choose how the Plug\'n\'Play loader reads ZIP files.',
+  },
+  {
+    key: 'pnpmInstallConcurrency',
+    type: 'Number',
+    default: '10',
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/packages/plugin-pnpm/sources/index.ts',
+    description: 'Set the number of packages Yarn\'s pnpm linker installs concurrently.',
+  },
+
+  // Legacy and unsupported keys are retained for actionable diagnostics, not completion.
+  {
+    key: 'initVersion',
+    type: 'String',
+    default: 'Not applicable',
+    legacyStatus: 'removed',
+    removedIn: '3.0.0',
+    replacement: 'initFields.version',
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/CHANGELOG.md',
+    description: 'Use initFields.version.',
+  },
+  {
+    key: 'initLicense',
+    type: 'String',
+    default: 'Not applicable',
+    legacyStatus: 'removed',
+    removedIn: '3.0.0',
+    replacement: 'initFields.license',
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/CHANGELOG.md',
+    description: 'Use initFields.license.',
+  },
+  {
+    key: 'pnpDataPath',
+    type: 'Path',
+    default: 'Not applicable',
+    legacyStatus: 'removed',
+    removedIn: '4.0.0',
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/CHANGELOG.md',
+    description: 'Yarn uses fixed file names for Plug\'n\'Play metadata.',
+  },
+  {
+    key: 'workerPoolMode',
+    type: 'String',
+    default: 'Not applicable',
+    legacyStatus: 'removed',
+    replacement: 'taskPoolMode',
+    docsUrl: 'https://github.com/yarnpkg/berry/blob/@yarnpkg/cli/4.19.0/CHANGELOG.md',
+    description: 'Use taskPoolMode.',
+  },
+  {
+    key: 'pnpStoreFolder',
+    type: 'Path',
+    default: 'Not applicable',
+    legacyStatus: 'unsupported',
+    replacement: 'pnpmStoreFolder',
+    description: 'This spelling is not a Yarn configuration key.',
+  },
+  {
+    key: 'scriptShell',
+    type: 'Path',
+    default: 'Not applicable',
+    legacyStatus: 'unsupported',
+    description: 'Yarn uses a portable shell. Invoke the desired shell explicitly in a package script.',
+  },
+  {
+    key: 'rcFilename',
+    type: 'String',
+    default: 'Not applicable',
+    legacyStatus: 'unsupported',
+    description:
+      'Set the YARN_RC_FILENAME environment variable instead. Yarn rejects this key in .yarnrc.yml.',
   },
 ];
 
