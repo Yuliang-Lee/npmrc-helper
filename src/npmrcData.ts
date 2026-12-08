@@ -797,6 +797,14 @@ const npmConfigs: NpmrcConfigEntry[] = [
     description:
       'Commit message used by `npm version`. All `%s` occurrences are replaced with the version number.',
   },
+  {
+    key: 'min-release-age',
+    default: 'null',
+    type: 'Number or null',
+    packageManager: ['npm'],
+    description:
+      'Only install package versions that have been available for more than the specified number of days. Requires npm v11.10.0 or later.',
+  },
 
   // ── N ───────────────────────────────────────────────────────────────────────
   {

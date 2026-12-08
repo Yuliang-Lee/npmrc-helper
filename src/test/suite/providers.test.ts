@@ -19,6 +19,34 @@ async function createNpmrcDocument(content: string): Promise<vscode.TextDocument
   return vscode.workspace.openTextDocument(uri);
 }
 
+suite('npm min-release-age', () => {
+  test('completes, documents, and accepts the npm option', async () => {
+    const prefix = await createNpmrcDocument('min-release-\n');
+    const completion = new NpmrcCompletionProvider();
+    const items = await completion.provideCompletionItems(
+      prefix, new vscode.Position(0, 'min-release-'.length)
+    );
+    assert.ok(Array.isArray(items) && items.some(({ label }) =>
+      (typeof label === 'string' ? label : label.label) === 'min-release-age'
+    ), 'Should complete min-release-age');
+
+    const doc = await createNpmrcDocument('min-release-age=7\n');
+    const hover = await new NpmrcHoverProvider().provideHover(doc, new vscode.Position(0, 5));
+    const content = hover?.contents[0];
+    assert.ok(content instanceof vscode.MarkdownString);
+    assert.match(content.value, /number of days/);
+    assert.match(content.value, /11\.10\.0/);
+
+    const diagnostics = new NpmrcDiagnosticsProvider();
+    try {
+      diagnostics.updateDiagnostics(doc);
+      assert.strictEqual(diagnostics.getDiagnostics(doc).length, 0);
+    } finally {
+      diagnostics.dispose();
+    }
+  });
+});
+
 // ─── Hover Provider ───────────────────────────────────────────────────────────
 
 suite('NpmrcHoverProvider', () => {
