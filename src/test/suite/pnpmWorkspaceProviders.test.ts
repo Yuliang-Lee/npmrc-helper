@@ -19,6 +19,59 @@ async function createPnpmWorkspaceDocument(content: string): Promise<vscode.Text
   return vscode.workspace.openTextDocument(uri);
 }
 
+suite('pnpm 12 configuration', () => {
+  test('completes store index formats and documents split configuration', async () => {
+    const settings = await createPnpmWorkspaceDocument('storeIndexFormat: \ninclude:\n');
+    const items = await new PnpmWorkspaceCompletionProvider().provideCompletionItems(
+      settings, new vscode.Position(0, 'storeIndexFormat: '.length)
+    );
+    assert.ok(Array.isArray(items));
+    assert.deepStrictEqual(items.map(({ label }) => label), ['sqlite', 'files']);
+
+    const hover = await new PnpmWorkspaceHoverProvider().provideHover(settings, new vscode.Position(1, 3));
+    const info = hover?.contents[0];
+    assert.ok(info instanceof vscode.MarkdownString);
+    assert.match(info.value, /12\.15\.0/);
+    assert.match(info.value, /https:\/\/pnpm.io\/config-includes/);
+  });
+
+  test('completes known nested keys without flattening or leaking them to other maps', async () => {
+    const doc = await createPnpmWorkspaceDocument('lockfile:\n  for\nnodePackageMap:\n  mode: \nstore\n');
+    const provider = new PnpmWorkspaceCompletionProvider();
+    const keys = await provider.provideCompletionItems(doc, new vscode.Position(1, 5));
+    assert.ok(Array.isArray(keys));
+    assert.deepStrictEqual(keys.map(({ label }) => label), ['format']);
+    const values = await provider.provideCompletionItems(doc, new vscode.Position(3, 8));
+    assert.ok(Array.isArray(values));
+    assert.deepStrictEqual(values.map(({ label }) => label), ['off', 'write-only', 'load']);
+    const root = await provider.provideCompletionItems(doc, new vscode.Position(4, 5));
+    assert.ok(Array.isArray(root) && root.some(({ label }) => label === 'storeIndexFormat'));
+  });
+
+  test('validates pnpm 12 enums without treating arbitrary YAML maps as settings', async () => {
+    const doc = await createPnpmWorkspaceDocument([
+      'virtualStoreType: global',
+      'storeIndexFormat: files # shared store',
+      'include:',
+      '  ./catalog.yaml: [catalog]',
+      'sideEffectsCache: { key: { excludeNodeVersion: true } }',
+      'lockfile:',
+      '  format: invalid',
+      'overrides:',
+      '  format: npm:other-package',
+    ].join('\n'));
+    const provider = new PnpmWorkspaceDiagnosticsProvider();
+    try {
+      provider.updateDiagnostics(doc);
+      const result = provider.getDiagnostics(doc);
+      assert.strictEqual(result.length, 1);
+      assert.match(result[0].message, /Invalid value "invalid" for "format"/);
+    } finally {
+      provider.dispose();
+    }
+  });
+});
+
 // ─── Hover Provider ───────────────────────────────────────────────────────────
 
 suite('PnpmWorkspaceHoverProvider', () => {
@@ -218,5 +271,40 @@ suite('PnpmWorkspaceDiagnosticsProvider', () => {
     assert.ok(provider.getDiagnostics(doc).length > 0, 'Should have diagnostics before clear');
     provider.clearDiagnostics(doc);
     assert.strictEqual(provider.getDiagnostics(doc).length, 0, 'Should have no diagnostics after clear');
+  });
+});
+
+suite('pnpm workspace setting lifecycle', () => {
+  test('distinguishes a removal, a live deprecated option, and a global-only option', async () => {
+    const doc = await createPnpmWorkspaceDocument([
+      'managePackageManagerVersions: true',
+      'enableGlobalVirtualStore: true',
+      'stateDir: ./state',
+      'allowUnusedPatches: true',
+    ].join('\n'));
+    const provider = new PnpmWorkspaceDiagnosticsProvider();
+    try {
+      provider.updateDiagnostics(doc);
+      const result = provider.getDiagnostics(doc);
+      assert.strictEqual(result.length, 3);
+      assert.strictEqual(result[0].severity, vscode.DiagnosticSeverity.Warning);
+      assert.match(result[0].message, /removed in pnpm v11.*pmOnFail/);
+      assert.strictEqual(result[1].severity, vscode.DiagnosticSeverity.Hint);
+      assert.match(result[1].message, /deprecated.*Still read by pnpm 12.*virtualStoreType/);
+      assert.match(result[2].message, /ignored in a project workspace file.*global config.yaml/);
+    } finally {
+      provider.dispose();
+    }
+  });
+
+  test('shows version-specific hints for removed and new keys', async () => {
+    const doc = await createPnpmWorkspaceDocument('useNodeVersion: 24.0.0\nversioning:\n  publishedPrivatePackages: []\n');
+    const hover = new PnpmWorkspaceHoverProvider();
+    const removed = (await hover.provideHover(doc, new vscode.Position(0, 3)))?.contents[0];
+    const added = (await hover.provideHover(doc, new vscode.Position(2, 5)))?.contents[0];
+    assert.ok(removed instanceof vscode.MarkdownString);
+    assert.ok(added instanceof vscode.MarkdownString);
+    assert.match(removed.value, /Removed in pnpm v11/);
+    assert.match(added.value, /12\.28\.0/);
   });
 });

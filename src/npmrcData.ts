@@ -12,12 +12,16 @@ export interface NpmrcConfigEntry {
   packageManager: PackageManager[];
   /** Whether this key is deprecated in its package manager */
   deprecated?: boolean;
-  /** For npm keys: the npm major version this key was removed (no longer supported) */
-  removedIn?: number;
+  /** For npm keys: the npm version that removed this setting. */
+  removedIn?: number | string;
   /** For npm keys: the npm major version this key first appeared */
   since?: number;
   /** Allowed enum values */
   validValues?: string[];
+  /** Whether npm recognizes repeated key[]=value entries. */
+  array?: boolean;
+  /** npm docs major when the default docs do not cover this option. */
+  npmDocsMajor?: number;
 }
 
 // ─── npm configs ──────────────────────────────────────────────────────────────
@@ -74,7 +78,15 @@ const npmConfigs: NpmrcConfigEntry[] = [
     key: 'always-auth',
     default: 'false',
     type: 'Boolean',
-    packageManager: ['npm', 'pnpm'],
+    packageManager: ['npm'],
+    removedIn: '7.12.0',
+    description: 'Legacy npm registry authentication setting. Use registry-scoped credentials instead.',
+  },
+  {
+    key: 'always-auth',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['pnpm'],
     description:
       'Force npm/pnpm to always require authentication when accessing the registry, even for `GET` requests.',
   },
@@ -104,6 +116,67 @@ const npmConfigs: NpmrcConfigEntry[] = [
     description:
       'Defines the authentication strategy to use with `npm login`.\n\n- `web` *(default, npm v10+)*: Use the browser-based login flow.\n- `legacy`: Use the classic username/password prompt.\n\n> In **npm v8** the following values were also supported (now removed): `sso`, `saml`, `oauth`, `webauthn`.',
   },
+  {
+    key: 'allow-directory',
+    default: 'all',
+    type: 'String',
+    packageManager: ['npm'],
+    validValues: ['all', 'none', 'root'],
+    description:
+      'Limit installation from local directories: all, none, or only dependencies declared by the root project.',
+  },
+  {
+    key: 'allow-file',
+    default: 'all',
+    type: 'String',
+    packageManager: ['npm'],
+    validValues: ['all', 'none', 'root'],
+    description:
+      'Limit installation from local tarballs: all, none, or only dependencies declared by the root project.',
+  },
+  {
+    key: 'allow-git',
+    default: 'all (npm 11); none (npm 12)',
+    type: 'String',
+    packageManager: ['npm'],
+    validValues: ['all', 'none', 'root'],
+    description:
+      'Limit installation from Git repositories: all, none, or only dependencies declared by the root project.',
+  },
+  {
+    key: 'allow-remote',
+    default: 'all (npm 11); none (npm 12)',
+    type: 'String',
+    packageManager: ['npm'],
+    validValues: ['all', 'none', 'root'],
+    description:
+      'Limit installation from remote tarball URLs: all, none, or only dependencies declared by the root project. In npm 12, tarballs on the configured registry host remain allowed.',
+  },
+  {
+    key: 'allow-scripts',
+    default: '""',
+    type: 'String or Array',
+    packageManager: ['npm'],
+    array: true,
+    description:
+      'Allow selected packages to run install lifecycle scripts. For project policy, use the `allowScripts` field in `package.json` or configure this in `.npmrc`; the CLI flag is not accepted for project-scoped installs.',
+  },
+  {
+    key: 'allow-scripts-pending',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    description:
+      'Have `npm approve-scripts` list install scripts not covered by policy without changing `package.json`.',
+  },
+  {
+    key: 'allow-scripts-pin',
+    default: 'true',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    description:
+      'Record version-specific approvals with `npm approve-scripts`. Set to `false` for name-only approvals.',
+  },
 
   // ── B ───────────────────────────────────────────────────────────────────────
   {
@@ -130,6 +203,14 @@ const npmConfigs: NpmrcConfigEntry[] = [
     description:
       'The browser called by the `npm docs` command to open websites.',
   },
+  {
+    key: 'bypass-2fa',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    description:
+      'Allow a newly created granular access token to bypass two-factor authentication. Applies to `npm token create`.',
+  },
 
   // ── C ───────────────────────────────────────────────────────────────────────
   {
@@ -137,6 +218,7 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: 'null',
     type: 'null | String | String[]',
     packageManager: ['npm'],
+    array: true,
     description:
       'The Certificate Authority signing certificate trusted for SSL connections to the registry. Values must be in PEM format with newlines replaced by `\\n`.\n\nExample:\n```\nca="-----BEGIN CERTIFICATE-----\\nXXXX\\nXXXX\\n-----END CERTIFICATE-----"\n```\n\nUse `ca[]=` for multiple CAs.',
   },
@@ -206,6 +288,7 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: 'null',
     type: 'null | String | String[]',
     packageManager: ['npm'],
+    array: true,
     description:
       'A list of CIDR addresses to use when configuring limited access tokens with `npm token create`.',
   },
@@ -263,6 +346,7 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: '""',
     type: 'String',
     packageManager: ['npm'],
+    array: true,
     since: 9,
     description: 'Define arguments to compare in `npm diff`.',
   },
@@ -330,6 +414,14 @@ const npmConfigs: NpmrcConfigEntry[] = [
     description:
       "Indicates that npm should not make any changes; only report what it would have done. Can be passed to `install`, `update`, `dedupe`, `uninstall`, etc.",
   },
+  {
+    key: 'dangerously-allow-all-scripts',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    description:
+      'Bypass the install-script approval policy, including explicit denials. Intended only as a migration escape hatch; `ignore-scripts` takes precedence.',
+  },
 
   // ── E ───────────────────────────────────────────────────────────────────────
   {
@@ -364,6 +456,31 @@ const npmConfigs: NpmrcConfigEntry[] = [
     since: 10,
     description:
       'Tells npm whether or not to expect any results from a command. `true` = expect results, `false` = expect no results.',
+  },
+  {
+    key: 'edit-dir',
+    default: 'null',
+    type: 'Path or null',
+    packageManager: ['npm'],
+    npmDocsMajor: 12,
+    description: 'Choose the temporary editing directory used by `npm patch add`.',
+  },
+  {
+    key: 'expires',
+    default: 'null',
+    type: 'Number or null',
+    packageManager: ['npm'],
+    description:
+      'Set the lifetime in days for a new granular access token. If unset, the server determines the expiration.',
+  },
+  {
+    key: 'extension-file',
+    default: 'null',
+    type: 'Path or null',
+    packageManager: ['npm'],
+    npmDocsMajor: 12,
+    description:
+      'Select a project-local `.mjs` or `.cjs` npm extension instead of auto-detection. Only project `.npmrc` and CLI settings are honored.',
   },
 
   // ── F ───────────────────────────────────────────────────────────────────────
@@ -484,7 +601,16 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: 'GID of the current process',
     type: 'String | Number',
     packageManager: ['npm'],
+    removedIn: 7,
     description: 'The group to use when running package scripts in global mode as the root user.',
+  },
+  {
+    key: 'global-ignore-file',
+    default: '<global prefix>/etc/npmignore',
+    type: 'Path',
+    packageManager: ['npm'],
+    npmDocsMajor: 12,
+    description: 'Specify an additional user-owned ignore file for `npm pack` and `npm publish`.',
   },
 
   // ── H ───────────────────────────────────────────────────────────────────────
@@ -518,8 +644,8 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: 'false',
     type: 'Boolean',
     packageManager: ['npm'],
-    deprecated: true,
-    description: '**Deprecated**: When `true`, npm will not run `prepublish` scripts.',
+    removedIn: '7.7.0',
+    description: 'Historical switch to skip prepublish scripts. No longer recognized by modern npm.',
   },
   {
     key: 'ignore-scripts',
@@ -534,6 +660,7 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: '""',
     type: 'String',
     packageManager: ['npm'],
+    array: true,
     since: 9,
     validValues: ['prod', 'dev', 'optional', 'peer'],
     description:
@@ -664,6 +791,43 @@ const npmConfigs: NpmrcConfigEntry[] = [
     description:
       'Controls the strategy for installing packages in `node_modules`.\n\n- `hoisted` *(default)*: Non-duplicated packages are hoisted to the top.\n- `nested`: Packages are installed in-place (similar to npm v1–2).\n- `shallow`: Only install direct deps at the top-level.\n- `linked`: Uses symbolic links when possible.',
   },
+  {
+    key: 'ignore-existing',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    npmDocsMajor: 12,
+    description: 'Tell `npm patch add` to start fresh instead of reusing a previous edit directory.',
+  },
+  {
+    key: 'ignore-extension',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    npmDocsMajor: 12,
+    description: 'Do not load the project npm extension. Enabling `ignore-scripts` also disables it.',
+  },
+  {
+    key: 'include-attestations',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    description: 'Include attestation bundles in the JSON output of `npm audit signatures --json`.',
+  },
+  {
+    key: 'init-private',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    description: 'Set the default `private` field written by `npm init`.',
+  },
+  {
+    key: 'init-type',
+    default: 'commonjs',
+    type: 'String',
+    packageManager: ['npm'],
+    description: 'Set the default `type` field written by `npm init`.',
+  },
 
   // ── J ───────────────────────────────────────────────────────────────────────
   {
@@ -683,6 +847,14 @@ const npmConfigs: NpmrcConfigEntry[] = [
     deprecated: true,
     description:
       '**Deprecated (npm v10+)**: Use registry-scoped `keyfile` config instead.\n\nA client key in PEM format to pass when accessing the registry.',
+  },
+  {
+    key: 'keep-edit-dir',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    npmDocsMajor: 12,
+    description: 'Keep the edit directory after `npm patch commit`.',
   },
 
   // ── L ───────────────────────────────────────────────────────────────────────
@@ -797,6 +969,23 @@ const npmConfigs: NpmrcConfigEntry[] = [
     description:
       'Commit message used by `npm version`. All `%s` occurrences are replaced with the version number.',
   },
+  {
+    key: 'min-release-age',
+    default: 'null',
+    type: 'Number or null',
+    packageManager: ['npm'],
+    description:
+      'Only install package versions that have been available for more than the specified number of days. Requires npm v11.10.0 or later.',
+  },
+  {
+    key: 'min-release-age-exclude',
+    default: '[]',
+    type: 'String or Array',
+    packageManager: ['npm'],
+    array: true,
+    description:
+      'Exempt listed package names or patterns from `min-release-age` and `before`. Other packages, including dependencies of a listed package, are still subject to the filters.',
+  },
 
   // ── N ───────────────────────────────────────────────────────────────────────
   {
@@ -821,7 +1010,22 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: '$NO_PROXY',
     type: 'String',
     packageManager: ['npm'],
+    array: true,
     description: 'A comma-separated list of domain extensions for which a proxy should not be used.',
+  },
+  {
+    key: 'name',
+    default: 'null',
+    type: 'String or null',
+    packageManager: ['npm'],
+    description: 'Set the name for a new granular access token.',
+  },
+  {
+    key: 'node-gyp',
+    default: 'Bundled node-gyp',
+    type: 'Path',
+    packageManager: ['npm'],
+    description: 'Choose the `node-gyp` executable used by npm.',
   },
 
   // ── O ───────────────────────────────────────────────────────────────────────
@@ -838,6 +1042,7 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: '"dev" (if NODE_ENV=production)',
     type: 'String',
     packageManager: ['npm'],
+    array: true,
     since: 9,
     validValues: ['dev', 'optional', 'peer'],
     description:
@@ -886,6 +1091,22 @@ const npmConfigs: NpmrcConfigEntry[] = [
     description:
       'A one-time password from a two-factor authenticator. Required when publishing or changing package permissions with `npm access`.',
   },
+  {
+    key: 'orgs',
+    default: 'null',
+    type: 'String, Array, or null',
+    packageManager: ['npm'],
+    array: true,
+    description: 'Limit a new granular access token to specific organizations.',
+  },
+  {
+    key: 'orgs-permission',
+    default: 'null',
+    type: 'String or null',
+    packageManager: ['npm'],
+    validValues: ['read-only', 'read-write', 'no-access'],
+    description: 'Set organization permissions for a new granular access token.',
+  },
 
   // ── P ───────────────────────────────────────────────────────────────────────
   {
@@ -901,6 +1122,7 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: '""',
     type: 'String | String[]',
     packageManager: ['npm'],
+    array: true,
     since: 9,
     description: 'The package(s) to install for `npm exec`.',
   },
@@ -1004,6 +1226,46 @@ const npmConfigs: NpmrcConfigEntry[] = [
     packageManager: ['npm'],
     description:
       'A proxy to use for outgoing HTTP requests. Also honored via `HTTP_PROXY` or `http_proxy` environment variables.',
+  },
+  {
+    key: 'packages',
+    default: '[]',
+    type: 'String, Array, or null',
+    packageManager: ['npm'],
+    array: true,
+    description: 'Limit a new granular access token to specific packages.',
+  },
+  {
+    key: 'packages-all',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    description:
+      'Grant a new granular access token access to all packages instead of selecting specific packages.',
+  },
+  {
+    key: 'packages-and-scopes-permission',
+    default: 'null',
+    type: 'String or null',
+    packageManager: ['npm'],
+    validValues: ['read-only', 'read-write', 'read-write-stage-only', 'no-access'],
+    description: 'Set package and scope permissions for a new granular access token.',
+  },
+  {
+    key: 'password',
+    default: 'null',
+    type: 'String or null',
+    packageManager: ['npm'],
+    description:
+      'Authentication password for `npm token create`. Prefer the interactive prompt rather than storing a password in `.npmrc`.',
+  },
+  {
+    key: 'patches-dir',
+    default: 'patches',
+    type: 'String',
+    packageManager: ['npm'],
+    npmDocsMajor: 12,
+    description: 'Set the project-relative directory where `npm patch commit` writes patch files.',
   },
 
   // ── R ───────────────────────────────────────────────────────────────────────
@@ -1176,7 +1438,8 @@ const npmConfigs: NpmrcConfigEntry[] = [
     type: 'Boolean',
     packageManager: ['npm'],
     deprecated: true,
-    description: '**Deprecated**: Alias for `--package-lock`.',
+    removedIn: 12,
+    description: 'Deprecated alias for `package-lock` through npm 11. Use `package-lock` instead. If your project uses `npm-shrinkwrap.json`, migrate it to `package-lock.json` before using npm 12.',
   },
   {
     key: 'sign-git-commit',
@@ -1208,6 +1471,30 @@ const npmConfigs: NpmrcConfigEntry[] = [
     packageManager: ['npm'],
     description: 'Whether to perform SSL key validation when making requests to the registry via HTTPS.',
   },
+  {
+    key: 'scopes',
+    default: 'null',
+    type: 'String, Array, or null',
+    packageManager: ['npm'],
+    array: true,
+    description: 'Limit a new granular access token to specific scopes.',
+  },
+  {
+    key: 'strict-allow-scripts',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    description:
+      'Fail installation when a dependency has an install script that has not been reviewed by the approval policy.',
+  },
+  {
+    key: 'strict-npmrc',
+    default: 'false',
+    type: 'Boolean',
+    packageManager: ['npm'],
+    npmDocsMajor: 12,
+    description: 'Treat unknown keys in `.npmrc` as errors instead of warnings.',
+  },
 
   // ── T ───────────────────────────────────────────────────────────────────────
   {
@@ -1231,6 +1518,22 @@ const npmConfigs: NpmrcConfigEntry[] = [
     type: 'Boolean',
     packageManager: ['npm'],
     description: 'When `true`, writes timing information to `_timing.json` in your cache.',
+  },
+  {
+    key: 'to',
+    default: 'null',
+    type: 'String or null',
+    packageManager: ['npm'],
+    npmDocsMajor: 12,
+    description:
+      'Choose the target version for `npm patch update` when it cannot be inferred from the lockfile.',
+  },
+  {
+    key: 'token-description',
+    default: 'null',
+    type: 'String or null',
+    packageManager: ['npm'],
+    description: 'Set a description for a new granular access token.',
   },
 
   // ── U ───────────────────────────────────────────────────────────────────────
@@ -1314,6 +1617,7 @@ const npmConfigs: NpmrcConfigEntry[] = [
     default: '""',
     type: 'String | String[]',
     packageManager: ['npm'],
+    array: true,
     since: 9,
     description:
       'Enable running a command in the context of the configured workspaces. Can be set multiple times.',

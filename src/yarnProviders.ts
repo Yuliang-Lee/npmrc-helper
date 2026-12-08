@@ -3,6 +3,50 @@ import { YarnConfigEntry, yarnConfigMap, yarnConfigs } from './yarnData';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+const npmRegistryOptions = ['npmAlwaysAuth', 'npmAuthIdent', 'npmAuthToken'];
+const npmScopeOptions = [
+  ...npmRegistryOptions,
+  'npmRegistryServer', 'npmPublishRegistry', 'npmAuditRegistry', 'npmMinimalAgeGate',
+];
+
+/** Recognize the child keys of a scope or registry block, not arbitrary YAML maps. */
+function npmNestedOptions(document: vscode.TextDocument, line: number, indent: number): readonly string[] | undefined {
+  if (!indent) { return undefined; }
+  let sawEntry = false;
+  for (let i = line - 1; i >= 0; i--) {
+    const text = document.lineAt(i).text;
+    if (/^\s*(?:#.*)?$/.test(text)) { continue; }
+    const previousIndent = text.search(/\S/);
+    if (previousIndent >= indent) { continue; }
+    if (sawEntry) {
+      if (previousIndent !== 0) { return undefined; }
+      const root = /^(["']?)(npmScopes|npmRegistries)\1\s*:\s*(?:#.*)?$/.exec(text);
+      return root?.[2] === 'npmScopes' ? npmScopeOptions
+        : root?.[2] === 'npmRegistries' ? npmRegistryOptions : undefined;
+    }
+    // Registry names can be quoted or unquoted and may contain a URL scheme.
+    if (!previousIndent || !/^ +(?:"[^"]+"|'[^']+'|[^#\s]+)\s*:\s*(?:#.*)?$/.test(text)) { return undefined; }
+    sawEntry = true;
+    indent = previousIndent;
+  }
+  return undefined;
+}
+
+function entryFor(document: vscode.TextDocument, line: number, key: string, indent: number): YarnConfigEntry | undefined {
+  if (indent === 0 || npmNestedOptions(document, line, indent)?.includes(key)) {
+    return yarnConfigMap.get(key);
+  }
+  return undefined;
+}
+
+function lifecycleLabel(entry: YarnConfigEntry): string | undefined {
+  if (entry.legacyStatus === 'removed') {
+    return entry.removedIn ? `Removed in Yarn ${entry.removedIn}` : 'Removed in current Yarn';
+  }
+  if (entry.legacyStatus === 'unsupported') { return 'Unsupported in .yarnrc.yml'; }
+  return entry.deprecated ? 'Deprecated' : undefined;
+}
+
 function buildYarnMarkdown(entry: YarnConfigEntry): vscode.MarkdownString {
   const md = new vscode.MarkdownString('', true);
   md.isTrusted = true;
@@ -10,8 +54,12 @@ function buildYarnMarkdown(entry: YarnConfigEntry): vscode.MarkdownString {
 
   md.appendMarkdown(`### \`${entry.key}\`\n\n`);
 
-  if (entry.deprecated) {
-    md.appendMarkdown(`> ⚠️ **Deprecated**\n\n`);
+  const lifecycle = lifecycleLabel(entry);
+  if (lifecycle) {
+    md.appendMarkdown(`> ⚠️ **${lifecycle}**\n\n`);
+  }
+  if (entry.replacement) {
+    md.appendMarkdown(`Use \`${entry.replacement}\` instead.\n\n`);
   }
 
   // Badge
@@ -33,7 +81,7 @@ function buildYarnMarkdown(entry: YarnConfigEntry): vscode.MarkdownString {
   md.appendMarkdown(entry.description);
 
   md.appendMarkdown(
-    `\n\n---\n[📖 Yarn docs](https://yarnpkg.com/configuration/yarnrc#${entry.key})`
+    `\n\n---\n[📖 Yarn docs](${entry.docsUrl ?? `https://yarnpkg.com/configuration/yarnrc#${entry.key}`})`
   );
 
   return md;
@@ -57,7 +105,7 @@ export class YarnrcHoverProvider implements vscode.HoverProvider {
     if (position.character > colonIndex) { return null; }
 
     const rawKey = line.substring(0, colonIndex).trim();
-    const entry = yarnConfigMap.get(rawKey);
+    const entry = entryFor(document, position.line, rawKey, line.search(/\S/));
     if (!entry) { return null; }
 
     const keyStart = line.search(/\S/);
@@ -80,11 +128,14 @@ export class YarnrcCompletionProvider implements vscode.CompletionItemProvider {
 
     const colonIndex = line.indexOf(':');
     const textBeforeCursor = line.substring(0, position.character);
+    const indent = line.match(/^ */)?.[0].length ?? 0;
+    const nestedOptions = npmNestedOptions(document, position.line, indent);
+    if (indent && !nestedOptions) { return null; }
 
     // Value completion: after `key: ` and we have valid values
     if (colonIndex !== -1 && position.character > colonIndex) {
       const rawKey = line.substring(0, colonIndex).trim();
-      const entry = yarnConfigMap.get(rawKey);
+      const entry = entryFor(document, position.line, rawKey, indent);
       if (!entry?.validValues?.length) { return null; }
 
       return entry.validValues.map((val) => {
@@ -96,16 +147,15 @@ export class YarnrcCompletionProvider implements vscode.CompletionItemProvider {
       });
     }
 
-    // Key completion: beginning of line
-    if (colonIndex !== -1 && position.character > colonIndex) { return null; }
+    // Key completion: top-level settings and known fields inside npmScopes or npmRegistries.
 
     const typedPrefix = textBeforeCursor.trimStart();
 
     return yarnConfigs
-      .filter((entry) => entry.key.startsWith(typedPrefix))
+      .filter((entry) => !entry.legacyStatus && (!nestedOptions || nestedOptions.includes(entry.key)) && entry.key.startsWith(typedPrefix))
       .map((entry) => {
         const item = new vscode.CompletionItem(entry.key, vscode.CompletionItemKind.Property);
-        item.detail = `Type: ${entry.type}  |  Default: ${entry.default}`;
+        item.detail = `Type: ${entry.type}  |  Default: ${entry.default}${entry.deprecated ? "  |  Deprecated" : ""}`;
         item.documentation = buildYarnMarkdown(entry);
         item.insertText = new vscode.SnippetString(`${entry.key}: \${1}`);
         item.sortText = entry.deprecated ? `zz_${entry.key}` : entry.key;
@@ -164,20 +214,22 @@ export class YarnrcDiagnosticsProvider {
         continue;
       }
 
-      if (entry.deprecated) {
+      const lifecycle = lifecycleLabel(entry);
+      if (lifecycle) {
         const keyStart = text.search(/\S/);
         const range = new vscode.Range(i, keyStart, i, colonIndex);
         const diag = new vscode.Diagnostic(
           range,
-          `"${rawKey}" is deprecated.`,
-          vscode.DiagnosticSeverity.Hint
+          `"${rawKey}": ${lifecycle}. ${entry.replacement ? `Use "${entry.replacement}" instead.` : entry.description}`,
+          entry.legacyStatus ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Hint
         );
-        diag.tags = [vscode.DiagnosticTag.Deprecated];
+        if (entry.legacyStatus !== 'unsupported') { diag.tags = [vscode.DiagnosticTag.Deprecated]; }
         diagnostics.push(diag);
+        if (entry.legacyStatus) { continue; }
       }
 
       // Enum value check for single-line assignments (`key: value`)
-      const value = text.substring(colonIndex + 1).trim().replace(/^["']|["']$/g, '');
+      const value = text.substring(colonIndex + 1).replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, '');
       if (entry.validValues?.length && value.length > 0 && !value.startsWith('[') && !value.startsWith('{')) {
         if (!entry.validValues.includes(value)) {
           const valStart = colonIndex + 1 + text.substring(colonIndex + 1).search(/\S/);
@@ -194,6 +246,10 @@ export class YarnrcDiagnosticsProvider {
     }
 
     this.collection.set(document.uri, diagnostics);
+  }
+
+  getDiagnostics(document: vscode.TextDocument): readonly vscode.Diagnostic[] {
+    return this.collection.get(document.uri) ?? [];
   }
 
   clearDiagnostics(document: vscode.TextDocument): void {

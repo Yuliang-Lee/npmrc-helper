@@ -2,6 +2,15 @@
 
 All notable changes to the "npmrc-helper" extension will be documented in this file.
 
+## [0.3.0] - Unreleased
+
+### Added
+- Expanded configuration coverage for npm 11 and 12, pnpm 12, and Yarn 4, with updated hover documentation, completions, and diagnostics.
+
+### Improved
+- Better editor support for array values in `.npmrc` and nested settings in workspace and Yarn files.
+- Clearer diagnostics for deprecated, removed, or relocated settings, with migration guidance where available.
+
 ## [0.2.1] - 2026-08-11
 
 ### Fixed

@@ -2,7 +2,7 @@
   "name": "npmrc-helper",
   "displayName": "npmrc Helper",
   "description": "Hover docs, auto-completion, and diagnostics for .npmrc (npm & pnpm), pnpm-workspace.yaml (pnpm v11+), and .yarnrc.yml (Yarn Berry)",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "xlaoyu",
   "engines": {
     "vscode": "^1.85.0"

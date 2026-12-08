@@ -7,6 +7,7 @@ import {
   lookupConfig,
   getConfigsForPM,
 } from './npmrcData';
+import { deprecatedPnpmKeys } from './pnpmWorkspaceData';
 
 // ─── Package manager detection ────────────────────────────────────────────────
 
@@ -33,7 +34,62 @@ function detectPackageManager(document: vscode.TextDocument): PackageManager {
   return 'npm';
 }
 
+/** Keep older pnpm projects on their original .npmrc behavior. */
+function detectPnpmMajor(document: vscode.TextDocument): number | undefined {
+  let current = path.dirname(document.uri.fsPath);
+  for (let depth = 0; depth < 5; depth++) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(current, 'package.json'), 'utf8')) as {
+        packageManager?: string;
+      };
+      const match = /^pnpm@(\d+)\./.exec(manifest.packageManager ?? '');
+      if (match) { return Number(match[1]); }
+    } catch {
+      // Ignore missing or temporarily invalid manifests while editing.
+    }
+    const parent = path.dirname(current);
+    if (parent === current) { break; }
+    current = parent;
+  }
+  return undefined;
+}
+
+// Auth, registry, and read-compatible network keys are not migration candidates.
+const pnpmNpmrcNetworkKeys = new Set([
+  'registry', 'always-auth', 'username', 'tokenHelper', 'ca', 'cafile', 'cert', 'certfile', 'key', 'keyfile',
+  'strict-ssl', 'proxy', 'http-proxy', 'https-proxy', 'no-proxy', 'noproxy',
+  'local-address', 'git-shallow-hosts',
+]);
+const pnpmGlobalSettings = new Set(['ci', 'globalBinDir', 'globalDir', 'npmrcAuthFile', 'stateDir']);
+
+function pnpmNpmrcMigration(rawKey: string, major: number | undefined): string | undefined {
+  if (major !== undefined && major < 11) { return undefined; }
+  const key = rawKey.replace(/\[\]$/, '');
+  if (pnpmNpmrcNetworkKeys.has(key) || /^(?:\/\/|@|_)/.test(key)) { return undefined; }
+  const hint = Object.prototype.hasOwnProperty.call(deprecatedPnpmKeys, key) ? deprecatedPnpmKeys[key] : undefined;
+  if (!hint) { return undefined; }
+
+  const location = pnpmGlobalSettings.has(hint.replacement)
+    ? 'the global config.yaml'
+    : 'pnpm-workspace.yaml';
+  const target = hint.replacement.includes(' in ')
+    ? hint.replacement
+    : '"' + hint.replacement + '" in ' + location;
+  const extra = hint.note?.startsWith('Set it in global config.yaml') ? '' : (hint.note ? ' ' + hint.note : '');
+  const instruction = 'Use ' + target + '.' + extra;
+  return 'pnpm 11+ no longer reads "' + rawKey + '" from .npmrc. ' + instruction;
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** Resolve npm's repeated key[]=value form only for configs that accept arrays. */
+function lookupDocumentConfig(key: string, pm: PackageManager): NpmrcConfigEntry | undefined {
+  if (pm === 'npm' && key.endsWith('[]')) {
+    const entry = lookupConfig(key.slice(0, -2), 'npm');
+    return entry?.array ? entry : undefined;
+  }
+  return lookupConfig(key, pm) ?? lookupConfig(key);
+}
 
 /** Badge labels for the package manager pill in hover */
 const PM_BADGE: Record<PackageManager, string> = {
@@ -85,11 +141,14 @@ function buildMarkdown(entry: NpmrcConfigEntry, activePm: PackageManager): vscod
 
   // Description
   md.appendMarkdown(entry.description);
+  if (entry.array) {
+    md.appendMarkdown(`\n\nRepeat \`${entry.key}[]=value\` on separate lines for multiple values.`);
+  }
 
   // Docs link
   const docsUrl = activePm === 'pnpm'
     ? `https://pnpm.io/npmrc#${entry.key}`
-    : `https://docs.npmjs.com/cli/v11/using-npm/config#${entry.key.replace(/\./g, '-')}`;
+    : `https://docs.npmjs.com/cli/v${entry.npmDocsMajor ?? 11}/using-npm/config#${entry.key.replace(/\./g, '-')}`;
 
   md.appendMarkdown(`\n\n---\n[📖 Official docs](${docsUrl})`);
 
@@ -117,13 +176,18 @@ export class NpmrcHoverProvider implements vscode.HoverProvider {
 
     const rawKey = line.substring(0, eqIndex).trim();
     const pm = detectPackageManager(document);
-    const entry = lookupConfig(rawKey, pm) ?? lookupConfig(rawKey);
-    if (!entry) { return null; }
+    const entry = lookupDocumentConfig(rawKey, pm);
+    const migration = pm === 'pnpm' ? pnpmNpmrcMigration(rawKey, detectPnpmMajor(document)) : undefined;
+    if (!entry && !migration) { return null; }
 
     const keyStart = line.search(/\S/);
     const keyRange = new vscode.Range(position.line, keyStart, position.line, eqIndex);
+    const docs = entry ? buildMarkdown(entry, pm) : new vscode.MarkdownString();
+    if (migration) {
+      docs.appendMarkdown('\n\n> ⚠️ ' + migration + '\n\n[Migration guide](https://pnpm.io/migration)');
+    }
 
-    return new vscode.Hover(buildMarkdown(entry, pm), keyRange);
+    return new vscode.Hover(docs, keyRange);
   }
 }
 
@@ -146,7 +210,7 @@ export class NpmrcCompletionProvider implements vscode.CompletionItemProvider {
     // ── Value completion ──────────────────────────────────────────────────────
     if (eqIndex !== -1 && position.character > eqIndex) {
       const rawKey = line.substring(0, eqIndex).trim();
-      const entry = lookupConfig(rawKey, pm) ?? lookupConfig(rawKey);
+      const entry = lookupDocumentConfig(rawKey, pm);
       if (!entry?.validValues?.length) { return null; }
 
       return entry.validValues.map((val) => {
@@ -218,6 +282,7 @@ export class NpmrcDiagnosticsProvider {
     if (!this.isNpmrcDocument(document)) { return; }
 
     const pm = detectPackageManager(document);
+    const pnpmMajor = pm === 'pnpm' ? detectPnpmMajor(document) : undefined;
     const diagnostics: vscode.Diagnostic[] = [];
 
     for (let i = 0; i < document.lineCount; i++) {
@@ -250,8 +315,19 @@ export class NpmrcDiagnosticsProvider {
         continue;
       }
 
+      const migration = pm === 'pnpm' ? pnpmNpmrcMigration(rawKey, pnpmMajor) : undefined;
+      if (migration) {
+        const keyStart = text.search(/\S/);
+        const range = new vscode.Range(i, keyStart, i, eqIndex);
+        const severity = pnpmMajor === undefined ? vscode.DiagnosticSeverity.Hint : vscode.DiagnosticSeverity.Warning;
+        const diag = new vscode.Diagnostic(range, migration, severity);
+        diag.tags = [vscode.DiagnosticTag.Deprecated];
+        diagnostics.push(diag);
+        continue;
+      }
+
       // Look up: prefer pm-specific, fall back to the other pm
-      const entry = lookupConfig(rawKey, pm) ?? lookupConfig(rawKey);
+      const entry = lookupDocumentConfig(rawKey, pm);
 
       if (!entry) {
         const keyStart = text.search(/\S/);
@@ -275,7 +351,7 @@ export class NpmrcDiagnosticsProvider {
         const range = new vscode.Range(i, keyStart, i, eqIndex);
         const diag = new vscode.Diagnostic(
           range,
-          `"${rawKey}" was removed in npm v${entry.removedIn} and has no effect.`,
+          `"${rawKey}" was removed in npm v${entry.removedIn} and has no effect in that version or later.`,
           vscode.DiagnosticSeverity.Warning
         );
         diag.tags = [vscode.DiagnosticTag.Deprecated];
